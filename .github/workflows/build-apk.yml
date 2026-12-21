@@ -4,10 +4,20 @@ on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Terbitkan GitHub Release (wajib ada Secrets penandatanganan)"
+        type: boolean
+        default: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      # true bila keystore rilis sudah dipasang sebagai GitHub Secret
+      HAS_KEYSTORE: ${{ secrets.DPB_KEYSTORE_B64 != '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -23,22 +33,69 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Baca versionName
+        run: |
+          VNAME=$(grep -oP "versionName '\K[^']+" app/build.gradle)
+          if [ -z "$VNAME" ]; then echo "versionName tidak ditemukan"; exit 1; fi
+          echo "VNAME=$VNAME" >> "$GITHUB_ENV"
+
+      - name: Peringatan bila keystore belum dipasang
+        if: env.HAS_KEYSTORE != 'true'
+        run: |
+          echo "::warning::Secret DPB_KEYSTORE_B64 belum ada. APK ini memakai kunci debug acak: HANYA untuk uji, tidak bisa menimpa instalasi lama, dan Release TIDAK diterbitkan. Lihat KEYSTORE_SETUP.md."
+
+      - name: Siapkan keystore dari Secrets
+        if: env.HAS_KEYSTORE == 'true'
+        env:
+          DPB_KEYSTORE_B64: ${{ secrets.DPB_KEYSTORE_B64 }}
+        run: |
+          echo "$DPB_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/dpb-release.jks"
+          echo "DPB_KEYSTORE_PATH=$RUNNER_TEMP/dpb-release.jks" >> "$GITHUB_ENV"
+
+      - name: Build APK rilis (ditandatangani kunci tetap)
+        if: env.HAS_KEYSTORE == 'true'
+        env:
+          DPB_KEYSTORE_PASSWORD: ${{ secrets.DPB_KEYSTORE_PASSWORD }}
+          DPB_KEY_ALIAS: ${{ secrets.DPB_KEY_ALIAS }}
+          DPB_KEY_PASSWORD: ${{ secrets.DPB_KEY_PASSWORD }}
+        run: gradle assembleRelease -Pdpb.versionCode=${{ github.run_number }} --no-daemon --stacktrace
+
+      - name: Build APK debug (kunci acak, hanya untuk uji)
+        if: env.HAS_KEYSTORE != 'true'
+        run: gradle assembleDebug -Pdpb.versionCode=${{ github.run_number }} --no-daemon --stacktrace
+
+      - name: Verifikasi tanda tangan APK
+        run: |
+          APK=$(ls app/build/outputs/apk/*/*.apk | head -1)
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
+          echo "APK: $APK"
+          "$BT/apksigner" verify --verbose --print-certs "$APK"
+
+      - name: Beri nama berkas APK
+        run: |
+          mkdir -p dist
+          SRC=$(ls app/build/outputs/apk/*/*.apk | head -1)
+          cp "$SRC" "dist/DualPhoneBridge-${VNAME}-${{ github.run_number }}.apk"
+          ls -l dist
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: DualPhoneBridge-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: DualPhoneBridge-apk
+          path: dist/*.apk
           if-no-files-found: error
 
       - name: Publish Release
+        if: env.HAS_KEYSTORE == 'true' && github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Update v1.0.${{ github.run_number }}
-          files: app/build/outputs/apk/debug/app-debug.apk
+          tag_name: v${{ env.VNAME }}-b${{ github.run_number }}
+          name: DualPhone Bridge ${{ env.VNAME }} (build ${{ github.run_number }})
+          body: |
+            versionName ${{ env.VNAME }}, versionCode ${{ github.run_number }}.
+            Ditandatangani dengan kunci rilis tetap: bisa dipasang menimpa versi sebelumnya tanpa uninstall.
+          files: dist/DualPhoneBridge-${{ env.VNAME }}-${{ github.run_number }}.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
