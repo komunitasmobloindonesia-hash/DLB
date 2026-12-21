@@ -2,6 +2,14 @@ plugins {
     id 'com.android.application'
 }
 
+// versionCode HARUS selalu naik antar rilis. CI mengirim github.run_number lewat -Pdpb.versionCode.
+// Build lokal memakai 1 (tidak untuk didistribusikan).
+def dpbVersionCode = (project.findProperty('dpb.versionCode') ?: '1').toString().toInteger()
+
+// Rahasia penandatanganan HANYA dibaca dari environment (GitHub Secrets).
+// Tidak ada keystore atau password di repositori.
+def dpbKeystorePath = System.getenv('DPB_KEYSTORE_PATH')
+
 android {
     namespace 'com.dualphone.bridge'
     compileSdk 35
@@ -10,13 +18,33 @@ android {
         applicationId 'com.dualphone.bridge'
         minSdk 29
         targetSdk 35
-        versionCode 1
-        versionName '0.1.0-part1'
+        versionCode dpbVersionCode
+        versionName '0.2.0'
+    }
+
+    signingConfigs {
+        if (dpbKeystorePath) {
+            release {
+                storeFile file(dpbKeystorePath)
+                storePassword System.getenv('DPB_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('DPB_KEY_ALIAS')
+                keyPassword System.getenv('DPB_KEY_PASSWORD')
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
+            if (dpbKeystorePath) {
+                signingConfig signingConfigs.release
+            }
+        }
+        debug {
+            // Bila kunci tetap tersedia, build debug memakainya juga agar bisa menimpa rilis.
+            if (dpbKeystorePath) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 

@@ -37,7 +37,32 @@ final class Protocol {
     static final byte T_PONG = 17;
     static final byte T_TEXT = 32;
     static final byte T_IMAGE = 48;
+
+    // Remote input (mouse/keyboard handoff). Dikirim HP1 (MASTER) -> HP2 (SECOND).
+    // Koordinat dikirim 0f..1f relatif layar PENGIRIM saat itu; penerima memetakan ke
+    // dimensi layarnya SENDIRI saat diterima, sehingga tahan beda resolusi/orientasi.
+    static final byte T_POINTER_DOWN = 64;
+    static final byte T_POINTER_MOVE = 65;
+    static final byte T_POINTER_UP = 66;
+    static final byte T_SCROLL = 68;
+    static final byte T_KEY_TEXT = 80;
+    static final byte T_KEY_SPECIAL = 81;
+
     static final byte T_BYE = 127;
+
+    // Kode tombol khusus untuk T_KEY_SPECIAL (1 byte).
+    static final byte KEY_ENTER = 1;
+    static final byte KEY_BACKSPACE = 2;
+    static final byte KEY_DEL_FORWARD = 3;
+    static final byte KEY_ARROW_UP = 4;
+    static final byte KEY_ARROW_DOWN = 5;
+    static final byte KEY_ARROW_LEFT = 6;
+    static final byte KEY_ARROW_RIGHT = 7;
+    static final byte KEY_TAB = 8;
+    static final byte KEY_ESCAPE = 9;
+    static final byte KEY_BACK = 20;
+    static final byte KEY_HOME = 21;
+    static final byte KEY_RECENTS = 22;
 
     // Mode autentikasi
     static final byte MODE_CODE = 0;
@@ -56,6 +81,9 @@ final class Protocol {
 
     static final int MAX_HANDSHAKE_FRAME = 1024;
     static final int MAX_TEXT_BYTES = 16 * 1024;
+    static final int MAX_KEY_TEXT_BYTES = 8 * 1024;
+    static final int POINTER_BODY_LEN = 8;   // float normX, float normY
+    static final int SCROLL_BODY_LEN = 12;   // float normX, float normY, float deltaNotches
     static final int MAX_IMAGE_BYTES = 12 * 1024 * 1024;
     static final int MAX_FRAME = MAX_IMAGE_BYTES + 4096;
     static final long MAX_PENDING_BYTES = 28L * 1024L * 1024L;
@@ -173,6 +201,41 @@ final class Protocol {
             }
         }
         return sb.toString();
+    }
+
+    /** Mengemas sepasang float (mis. normX, normY) besar-endian ke body frame. */
+    static byte[] encodeFloats(float... values) {
+        byte[] body = new byte[values.length * 4];
+        int bits;
+        for (int i = 0; i < values.length; i++) {
+            bits = Float.floatToIntBits(values[i]);
+            body[i * 4] = (byte) (bits >>> 24);
+            body[i * 4 + 1] = (byte) (bits >>> 16);
+            body[i * 4 + 2] = (byte) (bits >>> 8);
+            body[i * 4 + 3] = (byte) bits;
+        }
+        return body;
+    }
+
+    /** Lawan dari {@link #encodeFloats}. expectedCount dipakai untuk memvalidasi panjang body. */
+    static float[] decodeFloats(byte[] body, int expectedCount) throws ProtoException {
+        if (body.length != expectedCount * 4) {
+            throw new ProtoException("Panjang body float tidak valid: " + body.length);
+        }
+        float[] out = new float[expectedCount];
+        for (int i = 0; i < expectedCount; i++) {
+            int bits = ((body[i * 4] & 0xFF) << 24)
+                    | ((body[i * 4 + 1] & 0xFF) << 16)
+                    | ((body[i * 4 + 2] & 0xFF) << 8)
+                    | (body[i * 4 + 3] & 0xFF);
+            out[i] = Float.intBitsToFloat(bits);
+        }
+        return out;
+    }
+
+    /** true bila nilai berada pada rentang koordinat relatif [0, 1] yang sah. */
+    static boolean validUnit(float v) {
+        return v >= 0f && v <= 1f && !Float.isNaN(v);
     }
 
     static String failText(int reason) {

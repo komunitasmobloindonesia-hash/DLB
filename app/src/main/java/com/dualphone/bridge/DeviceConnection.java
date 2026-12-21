@@ -32,6 +32,21 @@ final class DeviceConnection {
 
         void onImage(DeviceConnection c, String name, byte[] data);
 
+        /** normX/normY dalam [0,1], relatif layar PENGIRIM saat event terjadi. */
+        void onPointerDown(DeviceConnection c, float normX, float normY);
+
+        void onPointerMove(DeviceConnection c, float normX, float normY);
+
+        void onPointerUp(DeviceConnection c, float normX, float normY);
+
+        /** deltaNotches positif = scroll ke bawah/konten turun, negatif = ke atas. */
+        void onScroll(DeviceConnection c, float normX, float normY, float deltaNotches);
+
+        void onKeyText(DeviceConnection c, String text);
+
+        /** code adalah salah satu konstanta Protocol.KEY_*. */
+        void onKeySpecial(DeviceConnection c, byte code);
+
         /** Dipanggil tepat satu kali. byPeer = true bila lawan mengirim BYE. */
         void onClosed(DeviceConnection c, String reason, boolean byPeer);
     }
@@ -109,6 +124,50 @@ final class DeviceConnection {
         }
     }
 
+    // --------------------------------------------------------- kirim: remote input
+
+    boolean sendPointerDown(float normX, float normY) {
+        return sendPointer(Protocol.T_POINTER_DOWN, normX, normY);
+    }
+
+    boolean sendPointerMove(float normX, float normY) {
+        return sendPointer(Protocol.T_POINTER_MOVE, normX, normY);
+    }
+
+    boolean sendPointerUp(float normX, float normY) {
+        return sendPointer(Protocol.T_POINTER_UP, normX, normY);
+    }
+
+    private boolean sendPointer(byte type, float normX, float normY) {
+        if (!Protocol.validUnit(normX) || !Protocol.validUnit(normY)) {
+            return false;
+        }
+        return enqueue(type, Protocol.encodeFloats(normX, normY));
+    }
+
+    boolean sendScroll(float normX, float normY, float deltaNotches) {
+        if (!Protocol.validUnit(normX) || !Protocol.validUnit(normY)
+                || Float.isNaN(deltaNotches) || Float.isInfinite(deltaNotches)) {
+            return false;
+        }
+        return enqueue(Protocol.T_SCROLL, Protocol.encodeFloats(normX, normY, deltaNotches));
+    }
+
+    boolean sendKeyText(String text) {
+        if (text == null) {
+            return false;
+        }
+        byte[] b = text.getBytes(StandardCharsets.UTF_8);
+        if (b.length == 0 || b.length > Protocol.MAX_KEY_TEXT_BYTES) {
+            return false;
+        }
+        return enqueue(Protocol.T_KEY_TEXT, b);
+    }
+
+    boolean sendKeySpecial(byte code) {
+        return enqueue(Protocol.T_KEY_SPECIAL, new byte[] {code});
+    }
+
     private boolean enqueue(final byte type, final byte[] body) {
         if (closed.get()) {
             return false;
@@ -175,6 +234,42 @@ final class DeviceConnection {
                         listener.onImage(this, name, data);
                         break;
                     }
+                    case Protocol.T_POINTER_DOWN:
+                    case Protocol.T_POINTER_MOVE:
+                    case Protocol.T_POINTER_UP: {
+                        float[] p = Protocol.decodeFloats(f.body, 2);
+                        if (!Protocol.validUnit(p[0]) || !Protocol.validUnit(p[1])) {
+                            throw new Protocol.ProtoException("Koordinat pointer di luar jangkauan");
+                        }
+                        if (f.type == Protocol.T_POINTER_DOWN) {
+                            listener.onPointerDown(this, p[0], p[1]);
+                        } else if (f.type == Protocol.T_POINTER_MOVE) {
+                            listener.onPointerMove(this, p[0], p[1]);
+                        } else {
+                            listener.onPointerUp(this, p[0], p[1]);
+                        }
+                        break;
+                    }
+                    case Protocol.T_SCROLL: {
+                        float[] s = Protocol.decodeFloats(f.body, 3);
+                        if (!Protocol.validUnit(s[0]) || !Protocol.validUnit(s[1])) {
+                            throw new Protocol.ProtoException("Koordinat scroll di luar jangkauan");
+                        }
+                        listener.onScroll(this, s[0], s[1], s[2]);
+                        break;
+                    }
+                    case Protocol.T_KEY_TEXT:
+                        if (f.body.length > Protocol.MAX_KEY_TEXT_BYTES) {
+                            throw new Protocol.ProtoException("Teks tombol terlalu panjang");
+                        }
+                        listener.onKeyText(this, Protocol.sanitizeText(new String(f.body, StandardCharsets.UTF_8)));
+                        break;
+                    case Protocol.T_KEY_SPECIAL:
+                        if (f.body.length != 1) {
+                            throw new Protocol.ProtoException("Body T_KEY_SPECIAL harus 1 byte");
+                        }
+                        listener.onKeySpecial(this, f.body[0]);
+                        break;
                     case Protocol.T_BYE:
                         reason = "Perangkat lain memutus koneksi";
                         byPeer = true;

@@ -4,3 +4,9 @@ local.properties
 *.iml
 .idea/
 .DS_Store
+# Rahasia penandatanganan: JANGAN PERNAH dikomit
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.b64

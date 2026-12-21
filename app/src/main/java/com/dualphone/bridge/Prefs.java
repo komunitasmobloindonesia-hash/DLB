@@ -72,6 +72,19 @@ final class Prefs {
         sp(c).edit().putBoolean("auto_copy", on).apply();
     }
 
+    /**
+     * Gerbang persetujuan kedua (selain layanan Aksesibilitas/IME harus diaktifkan manual di
+     * Pengaturan Android): pengguna HP 2 juga harus menyalakan sakelar ini di dalam aplikasi
+     * sebelum BridgeService mau meneruskan satu pun event pointer/tombol dari HP 1. Default mati.
+     */
+    static boolean remoteInputEnabled(Context c) {
+        return sp(c).getBoolean("remote_input_enabled", false);
+    }
+
+    static void setRemoteInputEnabled(Context c, boolean on) {
+        sp(c).edit().putBoolean("remote_input_enabled", on).apply();
+    }
+
     static String deviceName(Context c) {
         String m = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER;
         String d = Build.MODEL == null ? "" : Build.MODEL;

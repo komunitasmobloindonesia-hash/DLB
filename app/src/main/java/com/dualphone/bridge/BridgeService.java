@@ -64,10 +64,15 @@ public class BridgeService extends Service {
     static final String ACTION_COPY_LAST = "com.dualphone.bridge.action.COPY_LAST";
     static final String ACTION_FORGET = "com.dualphone.bridge.action.FORGET";
     static final String ACTION_STOP = "com.dualphone.bridge.action.STOP";
+    static final String ACTION_SET_REMOTE_INPUT = "com.dualphone.bridge.action.SET_REMOTE_INPUT";
+    static final String ACTION_TEST_CLICK = "com.dualphone.bridge.action.TEST_CLICK";
+    static final String ACTION_TEST_TYPE = "com.dualphone.bridge.action.TEST_TYPE";
+    static final String ACTION_TEST_KEY = "com.dualphone.bridge.action.TEST_KEY";
 
     static final String EXTRA_HOST = "host";
     static final String EXTRA_CODE = "code";
     static final String EXTRA_TEXT = "text";
+    static final String EXTRA_ON = "on";
 
     enum Role { NONE, MASTER, SECOND }
 
@@ -252,6 +257,36 @@ public class BridgeService extends Service {
         @Override
         public void onImage(DeviceConnection c, String name, byte[] data) {
             handleImage(name, data);
+        }
+
+        @Override
+        public void onPointerDown(DeviceConnection c, float normX, float normY) {
+            beginStroke(normX, normY);
+        }
+
+        @Override
+        public void onPointerMove(DeviceConnection c, float normX, float normY) {
+            continueStroke(normX, normY);
+        }
+
+        @Override
+        public void onPointerUp(DeviceConnection c, float normX, float normY) {
+            endStroke(normX, normY);
+        }
+
+        @Override
+        public void onScroll(DeviceConnection c, float normX, float normY, float deltaNotches) {
+            handleScroll(normX, normY, deltaNotches);
+        }
+
+        @Override
+        public void onKeyText(DeviceConnection c, String text) {
+            handleKeyText(text);
+        }
+
+        @Override
+        public void onKeySpecial(DeviceConnection c, byte code) {
+            handleKeySpecial(code);
         }
 
         @Override
