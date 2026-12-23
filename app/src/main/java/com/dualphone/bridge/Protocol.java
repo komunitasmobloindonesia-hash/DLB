@@ -48,6 +48,9 @@ final class Protocol {
     static final byte T_KEY_TEXT = 80;
     static final byte T_KEY_SPECIAL = 81;
 
+    // HP 2 -> HP 1: kesiapan kendali (bitmask RS_*), agar HP 1 tahu mengapa input tidak diterima.
+    static final byte T_REMOTE_STATE = 96;
+
     static final byte T_BYE = 127;
 
     // Kode tombol khusus untuk T_KEY_SPECIAL (1 byte).
@@ -63,6 +66,22 @@ final class Protocol {
     static final byte KEY_BACK = 20;
     static final byte KEY_HOME = 21;
     static final byte KEY_RECENTS = 22;
+    // Pintasan edit (dijalankan lewat InputConnection.performContextMenuAction di HP 2).
+    static final byte KEY_COPY = 30;
+    static final byte KEY_PASTE = 31;
+    static final byte KEY_CUT = 32;
+    static final byte KEY_SELECT_ALL = 33;
+
+    // Alasan BYE (body 1 byte; body kosong dianggap BYE_USER).
+    // BYE_USER: pengguna sengaja memutus -> lawan TIDAK menyambung ulang.
+    // BYE_LEAVING: layanan berhenti karena sebab lain (dibunuh sistem, galat) -> lawan MENYAMBUNG ULANG.
+    static final byte BYE_USER = 0;
+    static final byte BYE_LEAVING = 1;
+
+    // Bitmask T_REMOTE_STATE.
+    static final byte RS_ENABLED = 1;        // sakelar "Izinkan kendali" di HP 2 menyala
+    static final byte RS_ACCESSIBILITY = 2;  // layanan Aksesibilitas aktif
+    static final byte RS_KEYBOARD = 4;       // keyboard DualPhone aktif dan ada kolom teks fokus
 
     // Mode autentikasi
     static final byte MODE_CODE = 0;
@@ -88,6 +107,8 @@ final class Protocol {
     static final int MAX_FRAME = MAX_IMAGE_BYTES + 4096;
     static final long MAX_PENDING_BYTES = 28L * 1024L * 1024L;
     static final long IDLE_TIMEOUT_MS = 25000L;
+
+    static final float MAX_SCROLL_DELTA = 50f;
 
     static final byte[] EMPTY = new byte[0];
 
@@ -234,6 +255,11 @@ final class Protocol {
     }
 
     /** true bila nilai berada pada rentang koordinat relatif [0, 1] yang sah. */
+    /** Delta scroll (jumlah "klik" roda): terhingga dan wajar. */
+    static boolean validScrollDelta(float v) {
+        return !Float.isNaN(v) && !Float.isInfinite(v) && Math.abs(v) <= MAX_SCROLL_DELTA;
+    }
+
     static boolean validUnit(float v) {
         return v >= 0f && v <= 1f && !Float.isNaN(v);
     }

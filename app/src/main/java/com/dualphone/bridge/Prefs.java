@@ -85,6 +85,33 @@ final class Prefs {
         sp(c).edit().putBoolean("remote_input_enabled", on).apply();
     }
 
+    /** Menahan CPU/Wi-Fi tetap aktif selama layanan berjalan agar koneksi tidak putus saat layar mati. */
+    static boolean keepAwake(Context c) {
+        return sp(c).getBoolean("keep_awake", true);
+    }
+
+    static void setKeepAwake(Context c, boolean on) {
+        sp(c).edit().putBoolean("keep_awake", on).apply();
+    }
+
+    /** HP 1: pasang strip tipis di tepi layar; mouse menyentuhnya = pindah kendali ke HP 2 (eksperimental). */
+    static boolean edgeTrigger(Context c) {
+        return sp(c).getBoolean("edge_trigger", false);
+    }
+
+    static void setEdgeTrigger(Context c, boolean on) {
+        sp(c).edit().putBoolean("edge_trigger", on).apply();
+    }
+
+    /** "right" (default) atau "left". */
+    static String edgeSide(Context c) {
+        return "left".equals(sp(c).getString("edge_side", "right")) ? "left" : "right";
+    }
+
+    static void setEdgeSide(Context c, String side) {
+        sp(c).edit().putString("edge_side", "left".equals(side) ? "left" : "right").apply();
+    }
+
     static String deviceName(Context c) {
         String m = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER;
         String d = Build.MODEL == null ? "" : Build.MODEL;

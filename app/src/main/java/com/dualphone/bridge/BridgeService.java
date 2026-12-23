@@ -12,9 +12,11 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
 import android.net.Uri;
+import android.net.wifi.WifiManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 
 import java.io.IOException;
@@ -28,6 +30,7 @@ import java.net.Socket;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -35,6 +38,7 @@ import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -67,7 +71,8 @@ public class BridgeService extends Service {
     static final String ACTION_SET_REMOTE_INPUT = "com.dualphone.bridge.action.SET_REMOTE_INPUT";
     static final String ACTION_TEST_CLICK = "com.dualphone.bridge.action.TEST_CLICK";
     static final String ACTION_TEST_TYPE = "com.dualphone.bridge.action.TEST_TYPE";
-    static final String ACTION_TEST_KEY = "com.dualphone.bridge.action.TEST_KEY";
+    static final String ACTION_EXIT_REMOTE = "com.dualphone.bridge.action.EXIT_REMOTE";
+    static final String ACTION_REFRESH = "com.dualphone.bridge.action.REFRESH";
 
     static final String EXTRA_HOST = "host";
     static final String EXTRA_CODE = "code";
@@ -93,9 +98,13 @@ public class BridgeService extends Service {
         final Uri lastImage;
         final String lastMime;
         final List<String> log;
+        /** Bitmask Protocol.RS_* dari HP 2, atau -1 bila belum diketahui. */
+        final int peerRemoteState;
+        final boolean remoteActive;
 
         Snapshot(Role role, Phase phase, String status, String peer, String ips, String code,
-                 long codeRemainingMs, Uri lastImage, String lastMime, List<String> log) {
+                 long codeRemainingMs, Uri lastImage, String lastMime, List<String> log,
+                 int peerRemoteState, boolean remoteActive) {
             this.role = role;
             this.phase = phase;
             this.status = status;
@@ -106,6 +115,8 @@ public class BridgeService extends Service {
             this.lastImage = lastImage;
             this.lastMime = lastMime;
             this.log = log;
+            this.peerRemoteState = peerRemoteState;
+            this.remoteActive = remoteActive;
         }
     }
 
@@ -132,15 +143,159 @@ public class BridgeService extends Service {
         synchronized (LOCK) {
             long remaining = sCode == null ? 0L : Math.max(0L, sCodeExpiry - SystemClock.elapsedRealtime());
             return new Snapshot(sRole, sPhase, sStatus, sPeer, sIps, sCode, remaining, sLastImage, sLastMime,
-                    new ArrayList<>(sLog));
+                    new ArrayList<>(sLog), sPeerRemoteState, sRemoteActive);
         }
     }
 
-    static void setUiListener(UiListener l) {
+    /** Mengatur sakelar "Izinkan kendali" di HP 2 lewat layanan (juga mengirim status ke HP 1). */
+    static void setRemoteInput(Context c, boolean on) {
+        Intent i = new Intent(c, BridgeService.class).setAction(ACTION_SET_REMOTE_INPUT).putExtra(EXTRA_ON, on);
+        c.startService(i);
+    }
+
+    /** Menghapus riwayat aktivitas (memori dan berkas). */
+    static void clearHistory() {
         synchronized (LOCK) {
-            sListener = l;
+            sLog.clear();
+        }
+        ActivityLog.clear();
+        publish();
+    }
+
+    static void addUiListener(UiListener l) {
+        if (l != null && !sListeners.contains(l)) {
+            sListeners.add(l);
         }
     }
+
+    static void removeUiListener(UiListener l) {
+        sListeners.remove(l);
+    }
+
+    /** Dipakai layanan lain dalam aplikasi (Aksesibilitas, pengendali) untuk menulis ke riwayat. */
+    static void logLine(String line) {
+        log(line);
+    }
+
+    /** Memuat riwayat tersimpan ke memori bila belum ada (dipanggil saat proses baru dimulai). */
+    static void loadHistory(Context c) {
+        ActivityLog.init(c);
+        synchronized (LOCK) {
+            if (!sLog.isEmpty()) {
+                return;
+            }
+        }
+        List<String> old = ActivityLog.readTail(MAX_LOG);
+        synchronized (LOCK) {
+            if (sLog.isEmpty()) {
+                sLog.addAll(old);
+            }
+        }
+    }
+
+    /** HP 1: terhubung ke HP 2 dan siap mengirim. */
+    static boolean isMasterConnected() {
+        BridgeService s = sInstance;
+        if (s == null) {
+            return false;
+        }
+        DeviceConnection c = s.connection;
+        synchronized (LOCK) {
+            return sRole == Role.MASTER && sPhase == Phase.CONNECTED && c != null && c.isOpen();
+        }
+    }
+
+    /** HP 1: apakah HP 2 siap menerima kendali. Belum diketahui (-1) dianggap boleh dicoba. */
+    static boolean peerAllowsRemote() {
+        synchronized (LOCK) {
+            if (sPeerRemoteState < 0) {
+                return true;
+            }
+            return (sPeerRemoteState & Protocol.RS_ENABLED) != 0 && (sPeerRemoteState & Protocol.RS_ACCESSIBILITY) != 0;
+        }
+    }
+
+    static boolean isRemoteActive() {
+        synchronized (LOCK) {
+            return sRemoteActive;
+        }
+    }
+
+    static void setRemoteActive(boolean on) {
+        synchronized (LOCK) {
+            if (sRemoteActive == on) {
+                return;
+            }
+            sRemoteActive = on;
+        }
+        BridgeService s = sInstance;
+        if (s != null) {
+            s.refreshNotification();
+        }
+        publish();
+    }
+
+    /** HP 2: minta layanan mengirim ulang status kesiapan kendali (dipanggil layanan Aksesibilitas). */
+    static void refreshRemoteState() {
+        BridgeService s = sInstance;
+        if (s != null) {
+            s.sendRemoteState();
+        }
+    }
+
+    /** Saluran kirim input HP 1 -> HP 2 (aman dipanggil dari thread mana pun). */
+    static RemoteSender sender() {
+        return SENDER;
+    }
+
+    private static final RemoteSender SENDER = new RemoteSender() {
+        private DeviceConnection conn() {
+            BridgeService s = sInstance;
+            return s == null ? null : s.connection;
+        }
+
+        @Override
+        public boolean isReady() {
+            DeviceConnection c = conn();
+            return c != null && c.isOpen();
+        }
+
+        @Override
+        public boolean pointerDown(float nx, float ny) {
+            DeviceConnection c = conn();
+            return c != null && c.sendPointerDown(nx, ny);
+        }
+
+        @Override
+        public boolean pointerMove(float nx, float ny) {
+            DeviceConnection c = conn();
+            return c != null && c.sendPointerMove(nx, ny);
+        }
+
+        @Override
+        public boolean pointerUp(float nx, float ny) {
+            DeviceConnection c = conn();
+            return c != null && c.sendPointerUp(nx, ny);
+        }
+
+        @Override
+        public boolean scroll(float nx, float ny, float delta) {
+            DeviceConnection c = conn();
+            return c != null && c.sendScroll(nx, ny, delta);
+        }
+
+        @Override
+        public boolean keyText(String text) {
+            DeviceConnection c = conn();
+            return c != null && c.sendKeyText(text);
+        }
+
+        @Override
+        public boolean keySpecial(byte code) {
+            DeviceConnection c = conn();
+            return c != null && c.sendKeySpecial(code);
+        }
+    };
 
     // ------------------------------------------------------------------ state statis (dibaca UI)
 
@@ -159,25 +314,31 @@ public class BridgeService extends Service {
     private static Uri sLastImage = null;
     private static String sLastMime = null;
     private static final ArrayList<String> sLog = new ArrayList<>();
-    private static UiListener sListener;
+    private static final CopyOnWriteArrayList<UiListener> sListeners = new CopyOnWriteArrayList<>();
+    private static volatile BridgeService sInstance;
+    private static int sPeerRemoteState = -1;
+    private static boolean sRemoteActive = false;
 
     private static void publish() {
-        final UiListener l;
-        synchronized (LOCK) {
-            l = sListener;
-        }
-        if (l != null) {
-            MAIN.post(l::onBridgeChanged);
+        for (final UiListener l : sListeners) {
+            MAIN.post(new Runnable() {
+                @Override
+                public void run() {
+                    l.onBridgeChanged();
+                }
+            });
         }
     }
 
     private static void log(String line) {
+        String stamped = LocalTime.now().format(CLOCK) + "  " + line;
         synchronized (LOCK) {
-            sLog.add(LocalTime.now().format(CLOCK) + "  " + line);
+            sLog.add(stamped);
             while (sLog.size() > MAX_LOG) {
                 sLog.remove(0);
             }
         }
+        ActivityLog.append(LocalDate.now().toString() + " " + stamped);
         publish();
     }
 
@@ -225,6 +386,10 @@ public class BridgeService extends Service {
     private volatile boolean lastCloseByPeer;
     private ScreenshotWatcher watcher;
     private NotificationManager nm;
+    private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
+    private RemoteInputController remote;
+    private RemoteControlManager remoteCtl;
     private String deviceName = "Perangkat";
 
     private final Handshake.SecretSource secrets = new Handshake.SecretSource() {
@@ -259,34 +424,68 @@ public class BridgeService extends Service {
             handleImage(name, data);
         }
 
+        // --- Remote input: hanya HP 2 (SECOND) yang menjalankan ---
+
         @Override
         public void onPointerDown(DeviceConnection c, float normX, float normY) {
-            beginStroke(normX, normY);
+            if (currentRole() == Role.SECOND) {
+                remote.onPointerDown(normX, normY);
+            }
         }
 
         @Override
         public void onPointerMove(DeviceConnection c, float normX, float normY) {
-            continueStroke(normX, normY);
+            if (currentRole() == Role.SECOND) {
+                remote.onPointerMove(normX, normY);
+            }
         }
 
         @Override
         public void onPointerUp(DeviceConnection c, float normX, float normY) {
-            endStroke(normX, normY);
+            if (currentRole() == Role.SECOND) {
+                remote.onPointerUp(normX, normY);
+            }
         }
 
         @Override
         public void onScroll(DeviceConnection c, float normX, float normY, float deltaNotches) {
-            handleScroll(normX, normY, deltaNotches);
+            if (currentRole() == Role.SECOND) {
+                remote.onScroll(normX, normY, deltaNotches);
+            }
         }
 
         @Override
         public void onKeyText(DeviceConnection c, String text) {
-            handleKeyText(text);
+            if (currentRole() == Role.SECOND) {
+                remote.onKeyText(text);
+            }
         }
 
         @Override
         public void onKeySpecial(DeviceConnection c, byte code) {
-            handleKeySpecial(code);
+            if (currentRole() == Role.SECOND) {
+                remote.onKeySpecial(code);
+            }
+        }
+
+        @Override
+        public void onRemoteState(DeviceConnection c, byte state) {
+            if (currentRole() != Role.MASTER) {
+                return;
+            }
+            int v = state & 0xFF;
+            int old;
+            synchronized (LOCK) {
+                old = sPeerRemoteState;
+                sPeerRemoteState = v;
+            }
+            if (old != v) {
+                log("Status kendali HP 2: "
+                        + ((v & Protocol.RS_ENABLED) != 0 ? "diizinkan" : "BELUM diizinkan")
+                        + ", Aksesibilitas " + ((v & Protocol.RS_ACCESSIBILITY) != 0 ? "aktif" : "belum aktif")
+                        + ", keyboard " + ((v & Protocol.RS_KEYBOARD) != 0 ? "siap" : "belum siap"));
+                publish();
+            }
         }
 
         @Override
@@ -300,9 +499,24 @@ public class BridgeService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        sInstance = this;
+        ActivityLog.init(this);
+        loadHistory(this);
         nm = getSystemService(NotificationManager.class);
         deviceName = Prefs.deviceName(this);
         createChannels();
+        remote = new RemoteInputController(this, new RemoteInputController.Hooks() {
+            @Override
+            public void log(String line) {
+                BridgeService.log(line);
+            }
+
+            @Override
+            public void sendState() {
+                sendRemoteState();
+            }
+        });
+        remoteCtl = new RemoteControlManager(this);
     }
 
     @Override
@@ -319,7 +533,7 @@ public class BridgeService extends Service {
         }
         if (ACTION_STOP.equals(action)) {
             log("Dihentikan oleh pengguna");
-            shutdownAsync(Phase.IDLE, "Berhenti");
+            shutdownAsync(Phase.IDLE, "Berhenti", true);
             return START_NOT_STICKY;
         }
 
@@ -360,6 +574,30 @@ public class BridgeService extends Service {
                 Prefs.clearAll(this);
                 log("Data pairing dihapus");
                 break;
+            case ACTION_SET_REMOTE_INPUT: {
+                boolean on = intent.getBooleanExtra(EXTRA_ON, false);
+                Prefs.setRemoteInputEnabled(this, on);
+                log(on ? "Kendali dari HP 1 DIIZINKAN di HP ini" : "Kendali dari HP 1 dimatikan di HP ini");
+                if (!on) {
+                    remote.reset();
+                }
+                sendRemoteState();
+                break;
+            }
+            case ACTION_REFRESH:
+                sendRemoteState();
+                remoteCtl.refresh();
+                break;
+            case ACTION_TEST_CLICK:
+                remote.selfTestClick();
+                break;
+            case ACTION_TEST_TYPE:
+                remote.selfTestType();
+                break;
+            case ACTION_EXIT_REMOTE:
+                remoteCtl.requestExit("Dari notifikasi");
+                setRemoteActive(false);
+                break;
             default:
                 break;
         }
@@ -371,7 +609,9 @@ public class BridgeService extends Service {
 
     @Override
     public void onDestroy() {
-        shutdownAsync(Phase.IDLE, "Berhenti");
+        // Bukan permintaan pengguna (itu lewat ACTION_STOP): lawan sebaiknya menyambung ulang.
+        shutdownAsync(Phase.IDLE, "Berhenti", false);
+        sInstance = null;
         super.onDestroy();
     }
 
@@ -399,6 +639,7 @@ public class BridgeService extends Service {
         if (nm != null && !nm.areNotificationsEnabled()) {
             log("Notifikasi dimatikan: screenshot hanya tampil di dalam aplikasi");
         }
+        acquireLocks();
         state(Phase.CONNECTING, "Memulai…");
         Thread t = new Thread(this::secondMain, "dpb-accept");
         t.setDaemon(true);
@@ -470,6 +711,11 @@ public class BridgeService extends Service {
             if (r.resumeKey != null) {
                 Prefs.saveResume(this, Role.SECOND, r.resumeKey, null, r.peerName);
             }
+            // Perangkat baru = identitas baru: persetujuan kendali harus diberikan ulang secara sadar.
+            if (Prefs.remoteInputEnabled(this)) {
+                Prefs.setRemoteInputEnabled(this, false);
+                log("Izin kendali dari HP 1 direset karena ada pairing kode baru. Nyalakan lagi bila Anda mengizinkan.");
+            }
             synchronized (LOCK) {
                 sCode = null;
             }
@@ -485,8 +731,9 @@ public class BridgeService extends Service {
         log("Terhubung: " + r.peerName + (r.mode == Protocol.MODE_RESUME ? " (sambung ulang)" : " (kode)"));
         state(Phase.CONNECTED, "Terhubung ke " + r.peerName);
         c.start();
+        sendRemoteState();
         if (shuttingDown) {
-            c.close("Layanan berhenti", true);
+            c.close("Layanan berhenti", true, Protocol.BYE_LEAVING);
         }
     }
 
@@ -540,6 +787,7 @@ public class BridgeService extends Service {
             sIps = "";
             sCode = null;
         }
+        acquireLocks();
         state(Phase.CONNECTING, "Menyambung ke " + target + "…");
         Thread t = new Thread(() -> masterMain(target, mode, secret), "dpb-master");
         t.setDaemon(true);
@@ -598,6 +846,7 @@ public class BridgeService extends Service {
                 state(Phase.CONNECTED, "Terhubung ke " + r.peerName);
                 startWatcher();
                 c.start();
+                remoteCtl.onConnected();
 
                 first = false;
                 backoffMs = 1500;
@@ -610,7 +859,7 @@ public class BridgeService extends Service {
                     return;
                 }
                 if (lastCloseByPeer) {
-                    shutdownAsync(Phase.IDLE, "HP 2 memutus koneksi.");
+                    shutdownAsync(Phase.IDLE, "HP 2 memutus koneksi.", false);
                     return;
                 }
                 state(Phase.RECONNECTING, "Koneksi terputus, mencoba lagi…");
@@ -634,11 +883,11 @@ public class BridgeService extends Service {
                     return;
                 }
                 if (!rejected && first && mode == Protocol.MODE_CODE) {
-                    failAndStop("Gagal menyambung ke " + host + ": " + e.getMessage());
+                    failAndStop("Gagal menyambung ke " + host + ": " + describeNetError(e));
                     return;
                 }
                 first = false;
-                log((transientBusy ? "HP 2 masih menutup koneksi lama" : "Gagal menyambung (" + e.getMessage() + ")")
+                log((transientBusy ? "HP 2 masih menutup koneksi lama" : "Gagal menyambung: " + describeNetError(e))
                         + ", coba lagi dalam " + (backoffMs / 1000) + " dtk");
                 state(Phase.RECONNECTING, "Menunggu HP 2 muncul lagi…");
                 if (!sleepInterruptibly(backoffMs)) {
@@ -750,10 +999,15 @@ public class BridgeService extends Service {
             connection = null;
         }
         stopWatcher();
+        remote.reset();
+        remoteCtl.onDisconnected();
+        synchronized (LOCK) {
+            sPeerRemoteState = -1;
+        }
         if (shuttingDown) {
             return;
         }
-        log("Koneksi berakhir: " + reason);
+        log("Koneksi berakhir: " + describeNetText(reason));
         Role role = currentRole();
         if (role == Role.SECOND) {
             synchronized (LOCK) {
@@ -772,11 +1026,15 @@ public class BridgeService extends Service {
 
     private void failAndStop(String message) {
         log(message);
-        shutdownAsync(Phase.ERROR, message);
+        shutdownAsync(Phase.ERROR, message, false);
     }
 
-    /** Menghentikan semuanya di thread latar (tanpa I/O jaringan di thread pemanggil). */
-    private void shutdownAsync(final Phase endPhase, final String endStatus) {
+    /**
+     * Menghentikan semuanya di thread latar (tanpa I/O jaringan di thread pemanggil).
+     * userInitiated = true: lawan diberi tahu agar TIDAK menyambung ulang (BYE_USER);
+     * false: lawan akan mencoba menyambung ulang (BYE_LEAVING).
+     */
+    private void shutdownAsync(final Phase endPhase, final String endStatus, final boolean userInitiated) {
         if (!stopping.compareAndSet(false, true)) {
             return;
         }
@@ -794,7 +1052,7 @@ public class BridgeService extends Service {
 
         Thread t = new Thread(() -> {
             if (c != null) {
-                c.close("Layanan dihentikan", true);
+                c.close("Layanan dihentikan", true, userInitiated ? Protocol.BYE_USER : Protocol.BYE_LEAVING);
             }
             closeQuietly(ss);
             closeQuietly(ps);
@@ -805,10 +1063,18 @@ public class BridgeService extends Service {
                 worker.interrupt();
             }
             stopWatcher();
+            if (remote != null) {
+                remote.reset();
+            }
+            if (remoteCtl != null) {
+                remoteCtl.onDisconnected();
+            }
+            releaseLocks();
             synchronized (LOCK) {
                 sRole = Role.NONE;
                 sPeer = "";
                 sCode = null;
+                sPeerRemoteState = -1;
                 sPhase = endPhase;
                 sStatus = endStatus;
             }
@@ -822,6 +1088,101 @@ public class BridgeService extends Service {
         }, "dpb-shutdown");
         t.setDaemon(true);
         t.start();
+    }
+
+    // ------------------------------------------------------------------ penjaga koneksi
+
+    /**
+     * Menahan CPU (PARTIAL_WAKE_LOCK) dan Wi-Fi (WifiLock) tetap aktif selama layanan berjalan.
+     * Tanpa ini, saat layar mati CPU tidur sehingga ping tidak terkirim dan lawan menutup koneksi
+     * karena timeout. Lebih boros baterai; dapat dimatikan di pengaturan aplikasi.
+     */
+    private void acquireLocks() {
+        if (!Prefs.keepAwake(this)) {
+            log("Penjaga koneksi dimatikan: koneksi bisa putus saat layar mati");
+            return;
+        }
+        try {
+            if (wakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    PowerManager.WakeLock w = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dpb:connection");
+                    w.setReferenceCounted(false);
+                    w.acquire();
+                    wakeLock = w;
+                }
+            }
+            if (wifiLock == null) {
+                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    WifiManager.WifiLock wl = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "dpb:wifi");
+                    wl.setReferenceCounted(false);
+                    wl.acquire();
+                    wifiLock = wl;
+                }
+            }
+            log("Penjaga koneksi aktif (CPU dan Wi-Fi tetap menyala saat layar mati)");
+        } catch (RuntimeException e) {
+            log("Gagal mengaktifkan penjaga koneksi: " + e.getMessage());
+        }
+    }
+
+    private void releaseLocks() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+            }
+            if (wifiLock != null && wifiLock.isHeld()) {
+                wifiLock.release();
+            }
+        } catch (RuntimeException ignored) {
+            // Sudah dilepas.
+        }
+        wakeLock = null;
+        wifiLock = null;
+    }
+
+    // ------------------------------------------------------------------ status kendali & diagnosis
+
+    /** HP 2: kirim bitmask kesiapan kendali ke HP 1 (non-blocking). */
+    private void sendRemoteState() {
+        DeviceConnection c = connection;
+        if (c != null && c.isOpen() && currentRole() == Role.SECOND && remote != null) {
+            c.sendRemoteState(remote.stateBits());
+        }
+    }
+
+    static String describeNetError(IOException e) {
+        String base = describeNetText(String.valueOf(e.getMessage()));
+        if (base.equals(String.valueOf(e.getMessage())) && e instanceof java.net.SocketTimeoutException) {
+            return "waktu habis: HP tujuan tidak menjawab";
+        }
+        return base;
+    }
+
+    /** Menerjemahkan pesan galat soket (errno) menjadi penjelasan yang bisa ditindaklanjuti. */
+    static String describeNetText(String m) {
+        if (m == null) {
+            return "";
+        }
+        String low = m.toLowerCase(Locale.US);
+        String why = null;
+        if (low.contains("econnrefused") || low.contains("connection refused")) {
+            why = "ditolak: tidak ada aplikasi yang mendengar di HP tujuan (HP 2 belum aktif/berhenti, atau IP sudah dipakai perangkat lain)";
+        } else if (low.contains("etimedout") || low.contains("timed out")) {
+            why = "waktu habis: HP tujuan tidak menjawab (Wi-Fi putus, beda jaringan, atau client isolation di router)";
+        } else if (low.contains("enetunreach") || low.contains("network is unreachable")) {
+            why = "jaringan tidak terjangkau (Wi-Fi mati atau beda subnet)";
+        } else if (low.contains("ehostunreach") || low.contains("no route to host")) {
+            why = "tidak ada rute ke HP tujuan (IP salah, HP tujuan mati, atau client isolation)";
+        } else if (low.contains("econnreset") || low.contains("connection reset")) {
+            why = "koneksi direset lawan (aplikasi di HP lawan dihentikan sistem atau berpindah jaringan)";
+        } else if (low.contains("epipe") || low.contains("broken pipe")) {
+            why = "koneksi putus saat mengirim";
+        } else if (low.contains("unknownhost") || low.contains("unable to resolve host")) {
+            why = "alamat tidak dikenali";
+        }
+        return why == null ? m : why + " [" + m + "]";
     }
 
     private static void closeQuietly(java.io.Closeable c) {
@@ -924,6 +1285,7 @@ public class BridgeService extends Service {
         Snapshot s = snapshot();
         String title = s.role == Role.SECOND ? "DualPhone Bridge: HP 2 (layar kedua)"
                 : (s.role == Role.MASTER ? "DualPhone Bridge: HP 1 (master)" : "DualPhone Bridge");
+        String text = s.remoteActive ? "Mengendalikan HP 2 dari HP ini" : s.status;
         Intent open = new Intent(this, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent openPi = PendingIntent.getActivity(this, 0, open,
@@ -931,16 +1293,23 @@ public class BridgeService extends Service {
         PendingIntent stopPi = PendingIntent.getService(this, 1,
                 new Intent(this, BridgeService.class).setAction(ACTION_STOP),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        return new Notification.Builder(this, CH_STATUS)
+        Notification.Builder b = new Notification.Builder(this, CH_STATUS)
                 .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(title)
-                .setContentText(s.status)
+                .setContentText(text)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .setContentIntent(openPi)
-                .addAction(new Notification.Action.Builder(
-                        Icon.createWithResource(this, R.drawable.ic_stat), "Putuskan", stopPi).build())
-                .build();
+                .setContentIntent(openPi);
+        if (s.remoteActive) {
+            PendingIntent exitPi = PendingIntent.getService(this, 3,
+                    new Intent(this, BridgeService.class).setAction(ACTION_EXIT_REMOTE),
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            b.addAction(new Notification.Action.Builder(
+                    Icon.createWithResource(this, R.drawable.ic_stat), "Kembali ke HP 1", exitPi).build());
+        }
+        b.addAction(new Notification.Action.Builder(
+                Icon.createWithResource(this, R.drawable.ic_stat), "Putuskan", stopPi).build());
+        return b.build();
     }
 
     private boolean enterForeground() {

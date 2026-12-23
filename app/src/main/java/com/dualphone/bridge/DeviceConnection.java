@@ -32,22 +32,27 @@ final class DeviceConnection {
 
         void onImage(DeviceConnection c, String name, byte[] data);
 
+        // ---- Remote input (opsional; default tidak melakukan apa-apa) ----
+
         /** normX/normY dalam [0,1], relatif layar PENGIRIM saat event terjadi. */
-        void onPointerDown(DeviceConnection c, float normX, float normY);
+        default void onPointerDown(DeviceConnection c, float normX, float normY) { }
 
-        void onPointerMove(DeviceConnection c, float normX, float normY);
+        default void onPointerMove(DeviceConnection c, float normX, float normY) { }
 
-        void onPointerUp(DeviceConnection c, float normX, float normY);
+        default void onPointerUp(DeviceConnection c, float normX, float normY) { }
 
-        /** deltaNotches positif = scroll ke bawah/konten turun, negatif = ke atas. */
-        void onScroll(DeviceConnection c, float normX, float normY, float deltaNotches);
+        /** deltaNotches positif = scroll ke bawah (isi bergerak naik), negatif = ke atas. */
+        default void onScroll(DeviceConnection c, float normX, float normY, float deltaNotches) { }
 
-        void onKeyText(DeviceConnection c, String text);
+        default void onKeyText(DeviceConnection c, String text) { }
 
         /** code adalah salah satu konstanta Protocol.KEY_*. */
-        void onKeySpecial(DeviceConnection c, byte code);
+        default void onKeySpecial(DeviceConnection c, byte code) { }
 
-        /** Dipanggil tepat satu kali. byPeer = true bila lawan mengirim BYE. */
+        /** state adalah bitmask Protocol.RS_* dari HP 2. */
+        default void onRemoteState(DeviceConnection c, byte state) { }
+
+        /** Dipanggil tepat satu kali. byPeer = true bila lawan sengaja memutus (BYE_USER). */
         void onClosed(DeviceConnection c, String reason, boolean byPeer);
     }
 
@@ -142,12 +147,15 @@ final class DeviceConnection {
         if (!Protocol.validUnit(normX) || !Protocol.validUnit(normY)) {
             return false;
         }
+        // Gerakan tanpa tombol boleh dibuang bila antrean menumpuk; DOWN/UP tidak pernah dibuang.
+        if (type == Protocol.T_POINTER_MOVE && pendingBytes.get() > 2048) {
+            return false;
+        }
         return enqueue(type, Protocol.encodeFloats(normX, normY));
     }
 
     boolean sendScroll(float normX, float normY, float deltaNotches) {
-        if (!Protocol.validUnit(normX) || !Protocol.validUnit(normY)
-                || Float.isNaN(deltaNotches) || Float.isInfinite(deltaNotches)) {
+        if (!Protocol.validUnit(normX) || !Protocol.validUnit(normY) || !Protocol.validScrollDelta(deltaNotches)) {
             return false;
         }
         return enqueue(Protocol.T_SCROLL, Protocol.encodeFloats(normX, normY, deltaNotches));
@@ -166,6 +174,10 @@ final class DeviceConnection {
 
     boolean sendKeySpecial(byte code) {
         return enqueue(Protocol.T_KEY_SPECIAL, new byte[] {code});
+    }
+
+    boolean sendRemoteState(byte state) {
+        return enqueue(Protocol.T_REMOTE_STATE, new byte[] {state});
     }
 
     private boolean enqueue(final byte type, final byte[] body) {
@@ -255,6 +267,9 @@ final class DeviceConnection {
                         if (!Protocol.validUnit(s[0]) || !Protocol.validUnit(s[1])) {
                             throw new Protocol.ProtoException("Koordinat scroll di luar jangkauan");
                         }
+                        if (!Protocol.validScrollDelta(s[2])) {
+                            throw new Protocol.ProtoException("Delta scroll tidak valid");
+                        }
                         listener.onScroll(this, s[0], s[1], s[2]);
                         break;
                     }
@@ -270,9 +285,18 @@ final class DeviceConnection {
                         }
                         listener.onKeySpecial(this, f.body[0]);
                         break;
+                    case Protocol.T_REMOTE_STATE:
+                        if (f.body.length != 1) {
+                            throw new Protocol.ProtoException("Body T_REMOTE_STATE harus 1 byte");
+                        }
+                        listener.onRemoteState(this, f.body[0]);
+                        break;
                     case Protocol.T_BYE:
-                        reason = "Perangkat lain memutus koneksi";
-                        byPeer = true;
+                        if (f.body.length > 1) {
+                            throw new Protocol.ProtoException("Body T_BYE tidak valid");
+                        }
+                        byPeer = f.body.length == 0 || f.body[0] == Protocol.BYE_USER;
+                        reason = byPeer ? "Perangkat lain memutus koneksi" : "Perangkat lain berhenti (akan menyambung ulang)";
                         break loop;
                     default:
                         throw new Protocol.ProtoException("Tipe frame tidak dikenal: " + f.type);
@@ -314,10 +338,19 @@ final class DeviceConnection {
 
     /** Menutup koneksi; bila sendBye, mencoba mengirim BYE sebentar sebelum soket ditutup. */
     void close(String reason, boolean sendBye) {
-        closeInternal(reason, sendBye, false);
+        closeInternal(reason, sendBye, false, Protocol.BYE_USER);
     }
 
-    private void closeInternal(final String reason, final boolean sendBye, final boolean byPeer) {
+    /** byeCode: Protocol.BYE_USER (jangan sambung ulang) atau Protocol.BYE_LEAVING (lawan boleh sambung ulang). */
+    void close(String reason, boolean sendBye, byte byeCode) {
+        closeInternal(reason, sendBye, false, byeCode);
+    }
+
+    private void closeInternal(String reason, boolean sendBye, boolean byPeer) {
+        closeInternal(reason, sendBye, byPeer, Protocol.BYE_USER);
+    }
+
+    private void closeInternal(final String reason, final boolean sendBye, final boolean byPeer, final byte byeCode) {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
@@ -330,7 +363,7 @@ final class DeviceConnection {
                 try {
                     if (writeLock.tryLock(300, TimeUnit.MILLISECONDS)) {
                         try {
-                            Protocol.writeFrame(out, Protocol.T_BYE, Protocol.EMPTY);
+                            Protocol.writeFrame(out, Protocol.T_BYE, new byte[] {byeCode});
                         } finally {
                             writeLock.unlock();
                         }

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hanya untuk menjalankan sentuhan yang dikirim HP 1. Tidak meminta canRetrieveWindowContent
+     dan tidak mendengarkan event, jadi tidak membaca isi layar. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/a11y_description"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault"
+    android:canPerformGestures="true"
+    android:notificationTimeout="100" />

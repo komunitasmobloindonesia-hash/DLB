@@ -11,6 +11,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
 
+    <!-- Menjaga CPU/Wi-Fi tetap aktif saat layar mati agar koneksi tidak putus (dapat dimatikan di aplikasi) -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- HP 1: pemicu tepi layar memakai jendela overlay. Hanya dipakai bila pengguna menyalakannya
+         dan memberi izin "Tampil di atas aplikasi lain" secara manual. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
     <!-- Notifikasi layanan dan screenshot masuk (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
@@ -37,9 +44,44 @@
             </intent-filter>
         </activity>
 
+        <!-- HP 1: layar kendali penuh (mouse dan keyboard fisik diteruskan ke HP 2) -->
+        <activity
+            android:name=".RemoteControlActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|smallestScreenSize"
+            android:exported="false"
+            android:launchMode="singleTop" />
+
         <service
             android:name=".BridgeService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <!-- HP 2: harus diaktifkan MANUAL oleh pengguna di Pengaturan > Aksesibilitas -->
+        <service
+            android:name=".DeviceAccessibilityService"
+            android:exported="true"
+            android:label="@string/a11y_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- HP 2: keyboard minimal; harus diaktifkan dan dipilih MANUAL oleh pengguna -->
+        <service
+            android:name=".DpbKeyboardService"
+            android:exported="true"
+            android:label="@string/ime_label"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/method" />
+        </service>
     </application>
 </manifest>
