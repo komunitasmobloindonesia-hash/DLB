@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">NEXLINK</string>
-    <string name="a11y_label">NEXLINK (Kendali Lintas Perangkat)</string>
+    <string name="app_name">NEXLANE</string>
+    <string name="a11y_label">NEXLANE (Kendali Lintas Perangkat)</string>
     <string name="a11y_description">Dipakai hanya untuk menjalankan ketukan, seretan, dan scroll yang Anda kirim antar perangkat setelah kedua HP dipasangkan dan sakelar \"Izinkan kendali\" menyala. Layanan ini tidak membaca isi layar, tidak merekam, dan tidak mengirim data pribadi ke internet.</string>
-    <string name="ime_label">NEXLINK Input</string>
+    <string name="ime_label">NEXLANE Input</string>
 </resources>
