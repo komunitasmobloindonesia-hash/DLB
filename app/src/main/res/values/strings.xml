@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">DualPhone Bridge</string>
-    <string name="a11y_label">DualPhone Bridge (kendali dari HP 1)</string>
-    <string name="a11y_description">Dipakai hanya untuk menjalankan ketukan, seretan, dan scroll yang Anda kirim dari HP 1 setelah kedua HP dipasangkan dan sakelar \"Izinkan kendali\" menyala. Layanan ini tidak membaca isi layar, tidak merekam, dan tidak mengirim data ke internet.</string>
-    <string name="ime_label">DualPhone Bridge (keyboard dari HP 1)</string>
+    <string name="app_name">Aplikasi DLB</string>
+    <string name="a11y_label">Aplikasi DLB (Kendali Lintas Perangkat)</string>
+    <string name="a11y_description">Dipakai hanya untuk menjalankan ketukan, seretan, dan scroll yang Anda kirim antar perangkat setelah kedua HP dipasangkan dan sakelar \"Izinkan kendali\" menyala. Layanan ini tidak membaca isi layar, tidak merekam, dan tidak mengirim data pribadi ke internet.</string>
+    <string name="ime_label">DLB Input</string>
 </resources>
