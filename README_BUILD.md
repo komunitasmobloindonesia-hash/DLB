@@ -36,3 +36,16 @@ Jika job `build` merah, buka lognya dan kirim potongan error ke Claude.
 ```
 git add . && git commit -m "pesan" && git push
 ```
+
+---
+
+## Pembaruan alur rilis (cabang dev/part2)
+
+- Push biasa (main, master, atau cabang `dev/**`) HANYA membangun APK uji dan mengunggahnya sebagai artifact
+  `DualPhoneBridge-apk`. Release TIDAK terbit otomatis lagi.
+- Tanpa Secrets penandatanganan, APK memakai kunci debug acak: bagus untuk uji, tapi tidak bisa menimpa
+  instalasi lama dan tidak akan dirilis. Ikuti `KEYSTORE_SETUP.md` SEBELUM memasang APK baru pertama kali,
+  supaya Anda cukup uninstall satu kali saja.
+- Rilis resmi: GitHub > Actions > Build APK > Run workflow (centang "publish"). Hanya jalan bila Secrets ada.
+- versionCode = nomor run GitHub (selalu naik), versionName dibaca dari `app/build.gradle`.
+- Status pekerjaan dan cara melanjutkan: lihat `PROJECT_HANDOFF.md`.

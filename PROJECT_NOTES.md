@@ -1,3 +1,5 @@
+> Catatan teknis awal (Part 1). Status terkini dan cara melanjutkan: `PROJECT_HANDOFF.md`.
+
 # DualPhone Bridge — Catatan Proyek (sumber kebenaran lintas sesi)
 
 Berkas ini ada supaya konteks tidak hilang saat percakapan berganti. Perbarui setiap selesai satu Part.

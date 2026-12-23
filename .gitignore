@@ -10,3 +10,6 @@ local.properties
 *.p12
 *.pfx
 *.b64
+
+# Artefak kompilasi/uji lokal
+out/

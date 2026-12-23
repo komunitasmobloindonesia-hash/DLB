@@ -292,9 +292,141 @@ public class ProtoTest {
             p.close();
         }
 
+        // 14. Frame kendali: pointer, scroll, teks, tombol, status; validasi pengirim
+        {
+            Object[] hs = pairHs("666666");
+            Pair p = (Pair) hs[0]; Handshake.Result c = (Handshake.Result) hs[1], sv = (Handshake.Result) hs[2];
+            BlockingQueue<String> ev = new LinkedBlockingQueue<>();
+            DeviceConnection.Listener lb = new DeviceConnection.Listener() {
+                public void onText(DeviceConnection x, String t) {}
+                public void onImage(DeviceConnection x, String n, byte[] d) {}
+                public void onPointerDown(DeviceConnection x, float a, float b) { ev.add("D " + a + " " + b); }
+                public void onPointerMove(DeviceConnection x, float a, float b) { ev.add("M " + a + " " + b); }
+                public void onPointerUp(DeviceConnection x, float a, float b) { ev.add("U " + a + " " + b); }
+                public void onScroll(DeviceConnection x, float a, float b, float d) { ev.add("S " + a + " " + b + " " + d); }
+                public void onKeyText(DeviceConnection x, String t) { ev.add("T " + t); }
+                public void onKeySpecial(DeviceConnection x, byte k) { ev.add("K " + k); }
+                public void onRemoteState(DeviceConnection x, byte st) { ev.add("R " + st); }
+                public void onClosed(DeviceConnection x, String r, boolean byPeer) {}
+            };
+            DeviceConnection A = new DeviceConnection(p.cs, c.in, c.out, c.peerName, noopListener());
+            DeviceConnection B = new DeviceConnection(p.sv, sv.in, sv.out, sv.peerName, lb);
+            A.start(); B.start();
+            boolean sent = A.sendPointerDown(0.25f, 0.75f) && A.sendPointerMove(0.3f, 0.8f) && A.sendPointerUp(0.35f, 0.85f);
+            check("14a pointer down/move/up diterima berurutan dengan nilai tepat", sent
+                    && "D 0.25 0.75".equals(ev.poll(3, TimeUnit.SECONDS))
+                    && "M 0.3 0.8".equals(ev.poll(3, TimeUnit.SECONDS))
+                    && "U 0.35 0.85".equals(ev.poll(3, TimeUnit.SECONDS)));
+            check("14b scroll diterima", A.sendScroll(0.5f, 0.5f, -2f) && "S 0.5 0.5 -2.0".equals(ev.poll(3, TimeUnit.SECONDS)));
+            check("14c teks Unicode dan tombol khusus diterima",
+                    A.sendKeyText("é✓") && A.sendKeySpecial(Protocol.KEY_ENTER) && A.sendKeySpecial(Protocol.KEY_COPY)
+                    && "T é✓".equals(ev.poll(3, TimeUnit.SECONDS))
+                    && "K 1".equals(ev.poll(3, TimeUnit.SECONDS)) && "K 30".equals(ev.poll(3, TimeUnit.SECONDS)));
+            check("14d status kendali (bitmask) diterima", A.sendRemoteState((byte) 7) && "R 7".equals(ev.poll(3, TimeUnit.SECONDS)));
+            check("14e pengirim menolak koordinat/delta/teks tidak valid",
+                    !A.sendPointerDown(1.5f, 0.5f) && !A.sendPointerDown(Float.NaN, 0.5f) && !A.sendPointerMove(-0.1f, 0.5f)
+                    && !A.sendScroll(0.5f, 0.5f, Float.NaN) && !A.sendScroll(0.5f, 0.5f, 1000f)
+                    && !A.sendKeyText("") && !A.sendKeyText(new String(new char[Protocol.MAX_KEY_TEXT_BYTES + 1]).replace('\0', 'a')));
+            check("14f tidak ada event berlebih dari input yang ditolak", ev.poll(400, TimeUnit.MILLISECONDS) == null);
+            A.close("selesai", false); B.close("selesai", false); p.close();
+        }
+
+        // 15. Frame kendali berbahaya dari lawan => koneksi ditutup, tanpa memanggil listener
+        {
+            check("15a koordinat NaN ditolak", malformed(Protocol.T_POINTER_DOWN, Protocol.encodeFloats(Float.NaN, 0.5f), "Koordinat"));
+            check("15b koordinat > 1 ditolak", malformed(Protocol.T_POINTER_MOVE, Protocol.encodeFloats(0.5f, 1.01f), "Koordinat"));
+            check("15c panjang body pointer salah ditolak", malformed(Protocol.T_POINTER_UP, new byte[5], "Panjang body float"));
+            check("15d delta scroll 1e9 ditolak", malformed(Protocol.T_SCROLL, Protocol.encodeFloats(0.5f, 0.5f, 1e9f), "Delta scroll"));
+            check("15e delta scroll NaN ditolak", malformed(Protocol.T_SCROLL, Protocol.encodeFloats(0.5f, 0.5f, Float.NaN), "Delta scroll"));
+            check("15f T_KEY_SPECIAL 2 byte ditolak", malformed(Protocol.T_KEY_SPECIAL, new byte[2], "T_KEY_SPECIAL"));
+            check("15g T_REMOTE_STATE 2 byte ditolak", malformed(Protocol.T_REMOTE_STATE, new byte[2], "T_REMOTE_STATE"));
+            check("15h T_BYE 2 byte ditolak", malformed(Protocol.T_BYE, new byte[2], "T_BYE"));
+            check("15i teks tombol melebihi batas ditolak", malformed(Protocol.T_KEY_TEXT, new byte[Protocol.MAX_KEY_TEXT_BYTES + 1], "Teks tombol"));
+        }
+
+        // 16. BYE beralasan: pengguna (jangan sambung ulang) vs layanan mati (sambung ulang)
+        {
+            for (int k = 0; k < 3; k++) {
+                Object[] hs = pairHs("77777" + k);
+                Pair p = (Pair) hs[0]; Handshake.Result c = (Handshake.Result) hs[1], sv = (Handshake.Result) hs[2];
+                BlockingQueue<String> closedB = new LinkedBlockingQueue<>();
+                DeviceConnection A = new DeviceConnection(p.cs, c.in, c.out, c.peerName, noopListener());
+                DeviceConnection B = new DeviceConnection(p.sv, sv.in, sv.out, sv.peerName, new DeviceConnection.Listener() {
+                    public void onText(DeviceConnection x, String t) {}
+                    public void onImage(DeviceConnection x, String n, byte[] d) {}
+                    public void onClosed(DeviceConnection x, String r, boolean byPeer) { closedB.add(r + "|" + byPeer); }
+                });
+                A.start(); B.start();
+                if (k == 0) A.close("x", true, Protocol.BYE_USER);
+                else if (k == 1) A.close("x", true, Protocol.BYE_LEAVING);
+                else Protocol.writeFrame(c.out, Protocol.T_BYE, Protocol.EMPTY);   // BYE lama tanpa alasan
+                String got = closedB.poll(5, TimeUnit.SECONDS);
+                if (k == 0) check("16a BYE_USER => byPeer=true (HP 1 tidak menyambung ulang)", got != null && got.endsWith("|true"));
+                if (k == 1) check("16b BYE_LEAVING => byPeer=false (HP 1 menyambung ulang) dengan alasan jelas", got != null && got.endsWith("|false") && got.contains("menyambung ulang"));
+                if (k == 2) check("16c BYE tanpa body (kompatibel versi lama) => byPeer=true", got != null && got.endsWith("|true"));
+                A.close("selesai", false); p.close();
+            }
+        }
+
+        // 17. Gerakan mouse dibuang saat antrean menumpuk; DOWN/UP/tombol tidak pernah dibuang
+        {
+            Object[] hs = pairHs("888888");
+            Pair p = (Pair) hs[0]; Handshake.Result c = (Handshake.Result) hs[1];
+            DeviceConnection A = new DeviceConnection(p.cs, c.in, c.out, c.peerName, noopListener());
+            byte[] hdr = {(byte)0x89,'P','N','G',0x0D,0x0A,0x1A,0x0A};
+            A.sendImage("a.png", concatBig(hdr, 10 * 1024 * 1024));    // peer tidak membaca => antrean menumpuk
+            check("17a MOVE dibuang saat antrean menumpuk", !A.sendPointerMove(0.5f, 0.5f));
+            check("17b DOWN, UP, dan tombol khusus tetap diterima antrean", A.sendPointerDown(0.5f, 0.5f) && A.sendPointerUp(0.5f, 0.5f) && A.sendKeySpecial(Protocol.KEY_ENTER));
+            A.close("selesai", false); p.close();
+        }
+
         System.out.println("\nHASIL: " + pass + " lulus, " + fail + " gagal");
         ex.shutdownNow();
         System.exit(fail == 0 ? 0 : 1);
+    }
+
+    static DeviceConnection.Listener noopListener() {
+        return new DeviceConnection.Listener() {
+            public void onText(DeviceConnection x, String t) {}
+            public void onImage(DeviceConnection x, String n, byte[] d) {}
+            public void onClosed(DeviceConnection x, String r, boolean byPeer) {}
+        };
+    }
+
+    /** Pasangan soket yang sudah lolos handshake kode. Mengembalikan {Pair, hasilKlien, hasilServer}. */
+    static Object[] pairHs(String code) throws Exception {
+        Src ss = new Src(); ss.code = CODE(code);
+        Pair p = new Pair();
+        Future<Handshake.Result> sf = ex.submit(() -> Handshake.server(p.sv, "HP2", ss));
+        Handshake.Result c = Handshake.client(p.cs, "HP1", Protocol.MODE_CODE, CODE(code));
+        Handshake.Result sv = sf.get(5, TimeUnit.SECONDS);
+        p.cs.setSoTimeout(0); p.sv.setSoTimeout(0);
+        return new Object[]{p, c, sv};
+    }
+
+    /** Mengirim satu frame cacat ke sisi terautentikasi; benar bila koneksi ditutup dengan alasan memuat expect dan listener kendali tidak dipanggil. */
+    static boolean malformed(byte type, byte[] body, String expect) throws Exception {
+        Object[] hs = pairHs("9" + String.format("%05d", (int) (Math.random() * 99999)));
+        Pair p = (Pair) hs[0]; Handshake.Result c = (Handshake.Result) hs[1], sv = (Handshake.Result) hs[2];
+        BlockingQueue<String> closedB = new LinkedBlockingQueue<>();
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        DeviceConnection B = new DeviceConnection(p.sv, sv.in, sv.out, sv.peerName, new DeviceConnection.Listener() {
+            public void onText(DeviceConnection x, String t) {}
+            public void onImage(DeviceConnection x, String n, byte[] d) {}
+            public void onPointerDown(DeviceConnection x, float a, float b) { calls.incrementAndGet(); }
+            public void onPointerMove(DeviceConnection x, float a, float b) { calls.incrementAndGet(); }
+            public void onPointerUp(DeviceConnection x, float a, float b) { calls.incrementAndGet(); }
+            public void onScroll(DeviceConnection x, float a, float b, float d) { calls.incrementAndGet(); }
+            public void onKeyText(DeviceConnection x, String t) { calls.incrementAndGet(); }
+            public void onKeySpecial(DeviceConnection x, byte k) { calls.incrementAndGet(); }
+            public void onRemoteState(DeviceConnection x, byte st) { calls.incrementAndGet(); }
+            public void onClosed(DeviceConnection x, String r, boolean byPeer) { closedB.add(r + "|" + byPeer); }
+        });
+        B.start();
+        Protocol.writeFrame(c.out, type, body);
+        String got = closedB.poll(5, TimeUnit.SECONDS);
+        p.close();
+        return got != null && got.contains(expect) && calls.get() == 0;
     }
 
     static byte[] concatBig(byte[] hdr, int size) {
