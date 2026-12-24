@@ -73,7 +73,7 @@ final class RemoteInputController {
         } else if (needAccessibility && !DeviceAccessibilityService.isConnected()) {
             why = "layanan Aksesibilitas belum aktif di HP 2";
         } else if (needKeyboard && !DpbKeyboardService.isActive()) {
-            why = "tidak ada kolom teks yang fokus dengan keyboard DualPhone aktif di HP 2";
+            why = "tidak ada kolom teks yang fokus dengan keyboard NEXLANE aktif di HP 2";
         }
         if (why == null) {
             return true;
@@ -349,9 +349,9 @@ final class RemoteInputController {
         main.postDelayed(new Runnable() {
             @Override
             public void run() {
-                boolean ok = DpbKeyboardService.commitText("halo dari DualPhone Bridge");
+                boolean ok = DpbKeyboardService.commitText("halo dari NEXLANE");
                 hooks.log(ok ? "Uji ketik berhasil"
-                        : "Uji ketik gagal: tidak ada kolom teks fokus dengan keyboard DualPhone aktif");
+                        : "Uji ketik gagal: tidak ada kolom teks fokus dengan keyboard NEXLANE aktif");
             }
         }, 5000L);
     }

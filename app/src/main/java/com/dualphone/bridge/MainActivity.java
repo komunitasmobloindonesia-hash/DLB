@@ -283,7 +283,7 @@ public class MainActivity extends Activity implements BridgeService.UiListener {
             return insets;
         });
 
-        add(content, label("DualPhone Bridge", 24, true, COLOR_TITLE), 0);
+        add(content, label("NEXLANE", 24, true, COLOR_TITLE), 0);
         add(content, label("Satu keyboard & mouse untuk dua HP, plus screenshot otomatis. "
                 + "Koneksi hanya diautentikasi, TIDAK dienkripsi: pakai di jaringan tepercaya.",
                 12, false, COLOR_MUTED), 4);
@@ -406,7 +406,7 @@ public class MainActivity extends Activity implements BridgeService.UiListener {
         add(gRemote2, label("Dikendalikan dari HP 1 (HP 2)", 15, true, COLOR_TITLE), 0);
         add(gRemote2, label("Agar mouse dan keyboard HP 1 bisa dipakai di HP ini, aktifkan dua layanan di bawah "
                 + "dan nyalakan sakelar izin. Aksesibilitas hanya dipakai untuk menjalankan ketukan, seretan, dan "
-                + "scroll yang Anda kirim; tidak membaca isi layar. Keyboard DualPhone hanya menyisipkan ketikan "
+                + "scroll yang Anda kirim; tidak membaca isi layar. Keyboard NEXLANE hanya menyisipkan ketikan "
                 + "dari HP 1 (keyboard layar HP ini diganti bar kecil selama dipilih).",
                 12, false, COLOR_MUTED), 6);
 
@@ -414,7 +414,7 @@ public class MainActivity extends Activity implements BridgeService.UiListener {
         add(gRemote2, tvA11y, 12);
         add(gRemote2, button("Buka pengaturan Aksesibilitas", v -> openSettings(
                 new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), "Tidak bisa membuka pengaturan")), 4);
-        add(gRemote2, label("Bila opsi DualPhone abu-abu (Android 13+ untuk aplikasi di luar Play Store): buka Info "
+        add(gRemote2, label("Bila opsi NEXLANE abu-abu (Android 13+ untuk aplikasi di luar Play Store): buka Info "
                 + "aplikasi, ketuk titik tiga di kanan atas, pilih \"Izinkan setelan terbatas\", lalu ulangi.",
                 11, false, COLOR_MUTED), 4);
         add(gRemote2, button("Buka Info aplikasi", v -> openSettings(
@@ -423,7 +423,7 @@ public class MainActivity extends Activity implements BridgeService.UiListener {
 
         tvIme = label("", 13, true, COLOR_TITLE);
         add(gRemote2, tvIme, 14);
-        add(gRemote2, button("Pengaturan keyboard (aktifkan DualPhone)", v -> openSettings(
+        add(gRemote2, button("Pengaturan keyboard (aktifkan NEXLANE)", v -> openSettings(
                 new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS), "Tidak bisa membuka pengaturan")), 4);
         add(gRemote2, button("Pilih keyboard aktif", v -> {
             InputMethodManager imm = getSystemService(InputMethodManager.class);
@@ -595,7 +595,7 @@ public class MainActivity extends Activity implements BridgeService.UiListener {
     private void copyLog() {
         List<String> lines = ActivityLog.readTail(400);
         StringBuilder sb = new StringBuilder();
-        sb.append("DualPhone Bridge ").append(versionText()).append('\n');
+        sb.append("NEXLANE ").append(versionText()).append('\n');
         sb.append("Perangkat: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
                 .append(", Android ").append(Build.VERSION.RELEASE).append(" (API ")
                 .append(Build.VERSION.SDK_INT).append(")\n\n");
@@ -604,7 +604,7 @@ public class MainActivity extends Activity implements BridgeService.UiListener {
         }
         try {
             ClipboardManager cm = getSystemService(ClipboardManager.class);
-            cm.setPrimaryClip(ClipData.newPlainText("Catatan DualPhone Bridge", sb.toString()));
+            cm.setPrimaryClip(ClipData.newPlainText("Catatan NEXLANE", sb.toString()));
             Toast.makeText(this, "Catatan disalin (" + lines.size() + " baris)", Toast.LENGTH_SHORT).show();
         } catch (RuntimeException e) {
             Toast.makeText(this, "Gagal menyalin: " + e.getMessage(), Toast.LENGTH_SHORT).show();
@@ -684,7 +684,7 @@ public class MainActivity extends Activity implements BridgeService.UiListener {
         tvA11y.setTextColor(a11y ? Color.parseColor("#2A6F4E") : Color.parseColor("#B00020"));
         boolean enabled = imeEnabledInSystem();
         boolean selected = DpbKeyboardService.isSelectedAsDefaultIme(this);
-        tvIme.setText("Keyboard DualPhone: " + (selected ? "DIPILIH"
+        tvIme.setText("Keyboard NEXLANE: " + (selected ? "DIPILIH"
                 : (enabled ? "aktif di sistem, belum dipilih" : "belum diaktifkan")));
         tvIme.setTextColor(selected ? Color.parseColor("#2A6F4E") : Color.parseColor("#B00020"));
         binding = true;
@@ -724,7 +724,7 @@ public class MainActivity extends Activity implements BridgeService.UiListener {
         tvBattery.setText("Penghemat baterai untuk aplikasi ini: "
                 + (ignoring ? "dikecualikan (baik untuk koneksi latar belakang)"
                 : "AKTIF. Android/XOS bisa menghentikan koneksi di latar belakang. Buka pengaturan di bawah, "
-                + "cari DualPhone Bridge, lalu pilih \"Tanpa batasan\" atau \"Jangan dioptimalkan\"."));
+                + "cari NEXLANE, lalu pilih \"Tanpa batasan\" atau \"Jangan dioptimalkan\"."));
         tvVersion.setText("Versi " + versionText());
     }
 

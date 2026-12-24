@@ -18,7 +18,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
-/** Menyimpan gambar yang diterima ke galeri (Pictures/DualPhoneBridge) dan membantu membagikannya. */
+/** Menyimpan gambar yang diterima ke galeri (Pictures/NEXLANE) dan membantu membagikannya. */
 final class ImageStore {
     private ImageStore() { }
 
@@ -53,13 +53,13 @@ final class ImageStore {
             throw new IOException("Dimensi gambar tidak valid");
         }
         String ext = "image/png".equals(mime) ? ".png" : ("image/jpeg".equals(mime) ? ".jpg" : ".webp");
-        String name = "DPB_" + STAMP.format(LocalDateTime.now()) + ext;
+        String name = "NXL_" + STAMP.format(LocalDateTime.now()) + ext;
 
         ContentResolver cr = ctx.getContentResolver();
         ContentValues v = new ContentValues();
         v.put(MediaStore.Images.Media.DISPLAY_NAME, name);
         v.put(MediaStore.Images.Media.MIME_TYPE, mime);
-        v.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/DualPhoneBridge");
+        v.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/NEXLANE");
         v.put(MediaStore.Images.Media.IS_PENDING, 1);
         Uri uri = cr.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), v);
         if (uri == null) {

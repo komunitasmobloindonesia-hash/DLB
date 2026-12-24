@@ -68,7 +68,7 @@ public class DpbKeyboardService extends InputMethodService {
         int pad = dp(12);
         bar.setPadding(pad, pad, pad, pad);
         TextView t = new TextView(this);
-        t.setText("DualPhone Bridge aktif: mengetik dikendalikan dari HP 1");
+        t.setText("NEXLANE aktif: mengetik dikendalikan dari HP 1");
         t.setTextColor(Color.WHITE);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);

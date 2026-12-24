@@ -57,7 +57,7 @@ public class DeviceAccessibilityService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         sInstance = this;
-        BridgeService.logLine("Layanan Aksesibilitas DualPhone aktif");
+        BridgeService.logLine("Layanan Aksesibilitas NEXLANE aktif");
         BridgeService.refreshRemoteState();
     }
 
@@ -75,7 +75,7 @@ public class DeviceAccessibilityService extends AccessibilityService {
     public boolean onUnbind(Intent intent) {
         sInstance = null;
         removeCursorNow();
-        BridgeService.logLine("Layanan Aksesibilitas DualPhone dimatikan");
+        BridgeService.logLine("Layanan Aksesibilitas NEXLANE dimatikan");
         BridgeService.refreshRemoteState();
         return super.onUnbind(intent);
     }

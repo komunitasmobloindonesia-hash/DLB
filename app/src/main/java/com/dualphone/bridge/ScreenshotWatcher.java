@@ -54,7 +54,8 @@ final class ScreenshotWatcher {
                     + " OR " + MediaStore.Images.Media.DISPLAY_NAME + " LIKE '%angkapan%'"
                     + " OR " + MediaStore.Images.Media.RELATIVE_PATH + " LIKE '%angkapan%')"
                     + " AND (" + MediaStore.Images.Media.RELATIVE_PATH + " IS NULL OR "
-                    + MediaStore.Images.Media.RELATIVE_PATH + " NOT LIKE '%DualPhoneBridge%')";
+                    + MediaStore.Images.Media.RELATIVE_PATH + " NOT LIKE '%NEXLANE%'"
+                    + " AND " + MediaStore.Images.Media.RELATIVE_PATH + " NOT LIKE '%DualPhoneBridge%')";
 
     private final Context ctx;
     private final Sink sink;

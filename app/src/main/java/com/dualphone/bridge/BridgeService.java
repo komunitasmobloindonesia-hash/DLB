@@ -1283,8 +1283,8 @@ public class BridgeService extends Service {
 
     private Notification buildStatusNotification() {
         Snapshot s = snapshot();
-        String title = s.role == Role.SECOND ? "DualPhone Bridge: HP 2 (layar kedua)"
-                : (s.role == Role.MASTER ? "DualPhone Bridge: HP 1 (master)" : "DualPhone Bridge");
+        String title = s.role == Role.SECOND ? "NEXLANE: HP 2 (layar kedua)"
+                : (s.role == Role.MASTER ? "NEXLANE: HP 1 (master)" : "NEXLANE");
         String text = s.remoteActive ? "Mengendalikan HP 2 dari HP ini" : s.status;
         Intent open = new Intent(this, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
