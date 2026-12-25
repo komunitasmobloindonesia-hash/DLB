@@ -72,6 +72,7 @@ public class BridgeService extends Service {
     static final String ACTION_TEST_CLICK = "com.dualphone.bridge.action.TEST_CLICK";
     static final String ACTION_TEST_TYPE = "com.dualphone.bridge.action.TEST_TYPE";
     static final String ACTION_EXIT_REMOTE = "com.dualphone.bridge.action.EXIT_REMOTE";
+    static final String ACTION_ENTER_REMOTE = "com.dualphone.bridge.action.ENTER_REMOTE";
     static final String ACTION_REFRESH = "com.dualphone.bridge.action.REFRESH";
 
     static final String EXTRA_HOST = "host";
@@ -295,6 +296,12 @@ public class BridgeService extends Service {
             DeviceConnection c = conn();
             return c != null && c.sendKeySpecial(code);
         }
+
+        @Override
+        public boolean keyEvent(int keyCode, int metaState) {
+            DeviceConnection c = conn();
+            return c != null && c.sendKeyEvent(keyCode, metaState);
+        }
     };
 
     // ------------------------------------------------------------------ state statis (dibaca UI)
@@ -411,6 +418,15 @@ public class BridgeService extends Service {
             }
             return Prefs.resumeKey(BridgeService.this, Role.SECOND);
         }
+
+        @Override
+        public List<byte[]> candidates(byte mode) {
+            if (mode == Protocol.MODE_RESUME) {
+                return Prefs.allKeys(BridgeService.this, Role.SECOND);
+            }
+            byte[] s = secretFor(mode);
+            return s == null ? Collections.<byte[]>emptyList() : Collections.singletonList(s);
+        }
     };
 
     private final DeviceConnection.Listener connListener = new DeviceConnection.Listener() {
@@ -469,6 +485,18 @@ public class BridgeService extends Service {
         }
 
         @Override
+        public void onKeyEvent(DeviceConnection c, int keyCode, int metaState) {
+            if (currentRole() == Role.SECOND) {
+                remote.onKeyEvent(keyCode, metaState);
+            }
+        }
+
+        @Override
+        public void onClipboard(DeviceConnection c, String text) {
+            applyPeerClipboard(text);
+        }
+
+        @Override
         public void onRemoteState(DeviceConnection c, byte state) {
             if (currentRole() != Role.MASTER) {
                 return;
@@ -480,7 +508,7 @@ public class BridgeService extends Service {
                 sPeerRemoteState = v;
             }
             if (old != v) {
-                log("Status kendali HP 2: "
+                log("Status kendali Penerima: "
                         + ((v & Protocol.RS_ENABLED) != 0 ? "diizinkan" : "BELUM diizinkan")
                         + ", Aksesibilitas " + ((v & Protocol.RS_ACCESSIBILITY) != 0 ? "aktif" : "belum aktif")
                         + ", keyboard " + ((v & Protocol.RS_KEYBOARD) != 0 ? "siap" : "belum siap"));
@@ -577,7 +605,7 @@ public class BridgeService extends Service {
             case ACTION_SET_REMOTE_INPUT: {
                 boolean on = intent.getBooleanExtra(EXTRA_ON, false);
                 Prefs.setRemoteInputEnabled(this, on);
-                log(on ? "Kendali dari HP 1 DIIZINKAN di HP ini" : "Kendali dari HP 1 dimatikan di HP ini");
+                log(on ? "Kendali dari Pengendali DIIZINKAN di HP ini" : "Kendali dari Pengendali dimatikan di HP ini");
                 if (!on) {
                     remote.reset();
                 }
@@ -587,6 +615,9 @@ public class BridgeService extends Service {
             case ACTION_REFRESH:
                 sendRemoteState();
                 remoteCtl.refresh();
+                break;
+            case ACTION_ENTER_REMOTE:
+                remoteCtl.enterManual();
                 break;
             case ACTION_TEST_CLICK:
                 remote.selfTestClick();
@@ -663,7 +694,7 @@ public class BridgeService extends Service {
             return;
         }
         regenerateCode();
-        state(Phase.LISTENING, "Menunggu HP 1 menyambung…");
+        state(Phase.LISTENING, "Menunggu Pengendali menyambung…");
 
         while (!shuttingDown) {
             Socket s;
@@ -714,7 +745,7 @@ public class BridgeService extends Service {
             // Perangkat baru = identitas baru: persetujuan kendali harus diberikan ulang secara sadar.
             if (Prefs.remoteInputEnabled(this)) {
                 Prefs.setRemoteInputEnabled(this, false);
-                log("Izin kendali dari HP 1 direset karena ada pairing kode baru. Nyalakan lagi bila Anda mengizinkan.");
+                log("Izin kendali dari Pengendali direset karena ada pairing kode baru. Nyalakan lagi bila Anda mengizinkan.");
             }
             synchronized (LOCK) {
                 sCode = null;
@@ -732,6 +763,7 @@ public class BridgeService extends Service {
         state(Phase.CONNECTED, "Terhubung ke " + r.peerName);
         c.start();
         sendRemoteState();
+        startWatcher();
         if (shuttingDown) {
             c.close("Layanan berhenti", true, Protocol.BYE_LEAVING);
         }
@@ -766,8 +798,8 @@ public class BridgeService extends Service {
                 return;
             }
         } else {
-            if (host == null || !host.matches("[A-Za-z0-9.\\-]{1,253}")) {
-                failAndStop("IP HP 2 tidak valid");
+            if (!Protocol.isLanIpv4(host)) {
+                failAndStop("IP harus alamat jaringan lokal (contoh 192.168.1.5), bukan \"" + host + "\"");
                 return;
             }
             if (code == null || !code.matches("\\d{6}")) {
@@ -859,7 +891,11 @@ public class BridgeService extends Service {
                     return;
                 }
                 if (lastCloseByPeer) {
-                    shutdownAsync(Phase.IDLE, "HP 2 memutus koneksi.", false);
+                    shutdownAsync(Phase.IDLE, "Penerima memutus koneksi.", false);
+                    return;
+                }
+                if (!Prefs.autoReconnect(this)) {
+                    shutdownAsync(Phase.IDLE, "Terputus (auto-reconnect dimatikan).", false);
                     return;
                 }
                 state(Phase.RECONNECTING, "Koneksi terputus, mencoba lagi…");
@@ -878,7 +914,7 @@ public class BridgeService extends Service {
                 // (watchdog menutupnya dalam ~25 dtk). Semua penolakan lain bersifat final.
                 final boolean transientBusy = rejected && reason == Protocol.FAIL_BUSY && mode == Protocol.MODE_RESUME;
                 if (rejected && !transientBusy) {
-                    failAndStop("Ditolak HP 2: " + e.getMessage()
+                    failAndStop("Ditolak Penerima: " + e.getMessage()
                             + (mode == Protocol.MODE_RESUME ? ". Lakukan pairing ulang dengan kode." : ""));
                     return;
                 }
@@ -887,9 +923,9 @@ public class BridgeService extends Service {
                     return;
                 }
                 first = false;
-                log((transientBusy ? "HP 2 masih menutup koneksi lama" : "Gagal menyambung: " + describeNetError(e))
+                log((transientBusy ? "Penerima masih menutup koneksi lama" : "Gagal menyambung: " + describeNetError(e))
                         + ", coba lagi dalam " + (backoffMs / 1000) + " dtk");
-                state(Phase.RECONNECTING, "Menunggu HP 2 muncul lagi…");
+                state(Phase.RECONNECTING, "Menunggu Penerima muncul lagi…");
                 if (!sleepInterruptibly(backoffMs)) {
                     return;
                 }
@@ -1014,7 +1050,7 @@ public class BridgeService extends Service {
                 sPeer = "";
             }
             regenerateCode();
-            state(Phase.LISTENING, "Terputus. Menunggu HP 1 menyambung lagi…");
+            state(Phase.LISTENING, "Terputus. Menunggu Pengendali menyambung lagi…");
         } else if (role == Role.MASTER) {
             lastCloseByPeer = byPeer;
             CountDownLatch l = closedLatch;
@@ -1168,7 +1204,7 @@ public class BridgeService extends Service {
         String low = m.toLowerCase(Locale.US);
         String why = null;
         if (low.contains("econnrefused") || low.contains("connection refused")) {
-            why = "ditolak: tidak ada aplikasi yang mendengar di HP tujuan (HP 2 belum aktif/berhenti, atau IP sudah dipakai perangkat lain)";
+            why = "ditolak: tidak ada aplikasi yang mendengar di HP tujuan (Penerima belum aktif/berhenti, atau IP sudah dipakai perangkat lain)";
         } else if (low.contains("etimedout") || low.contains("timed out")) {
             why = "waktu habis: HP tujuan tidak menjawab (Wi-Fi putus, beda jaringan, atau client isolation di router)";
         } else if (low.contains("enetunreach") || low.contains("network is unreachable")) {
@@ -1199,10 +1235,6 @@ public class BridgeService extends Service {
     // ------------------------------------------------------------------ gambar masuk (HP 2)
 
     private void handleImage(String name, byte[] data) {
-        if (currentRole() != Role.SECOND) {
-            log("Gambar diabaikan (perangkat ini bukan HP 2)");
-            return;
-        }
         try {
             ImageStore.Saved saved = ImageStore.save(this, data);
             synchronized (LOCK) {
@@ -1213,10 +1245,72 @@ public class BridgeService extends Service {
             if (Prefs.autoCopy(this)) {
                 copyLastToClipboard();
             }
-            notifyImage(saved);
         } catch (IOException | RuntimeException e) {
             log("Gambar ditolak: " + e.getMessage());
         }
+    }
+
+    // ------------------------------------------------------------------ clipboard teks dua arah
+
+    private static String sLastClip = "";
+
+    /** Membaca clipboard HP ini (hanya berhasil saat aplikasi fokus atau keyboard NEXLANE aktif) lalu mengirimnya. */
+    static void syncClipboardToPeer(Context ctx) {
+        BridgeService s = sInstance;
+        if (s == null || !Prefs.clipboardSync(s)) {
+            return;
+        }
+        try {
+            ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData d = cm == null ? null : cm.getPrimaryClip();
+            if (d == null || d.getItemCount() == 0) {
+                return;
+            }
+            android.os.PersistableBundle extras = d.getDescription().getExtras();
+            if (extras != null && extras.getBoolean("android.content.extra.IS_SENSITIVE")) {
+                return;   // kata sandi dan data sensitif tidak dikirim
+            }
+            CharSequence text = d.getItemAt(0).getText();
+            DeviceConnection c = s.connection;
+            if (text == null || text.length() == 0 || c == null || !c.isOpen()) {
+                return;
+            }
+            String t = text.toString();
+            synchronized (LOCK) {
+                if (t.equals(sLastClip)) {
+                    return;   // sudah sama di kedua HP (juga mencegah pantulan)
+                }
+            }
+            if (c.sendClipboard(t)) {
+                synchronized (LOCK) {
+                    sLastClip = t;
+                }
+                log("Clipboard dikirim (" + t.length() + " karakter)");
+            }
+        } catch (RuntimeException e) {
+            log("Clipboard tidak bisa dibaca: " + e.getMessage());
+        }
+    }
+
+    private void applyPeerClipboard(final String text) {
+        if (!Prefs.clipboardSync(this)) {
+            return;
+        }
+        synchronized (LOCK) {
+            sLastClip = text;
+        }
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    ClipboardManager cm = getSystemService(ClipboardManager.class);
+                    cm.setPrimaryClip(ClipData.newPlainText("NEXLANE", text));
+                    log("Clipboard diterima (" + text.length() + " karakter)");
+                } catch (RuntimeException e) {
+                    log("Gagal menulis clipboard: " + e.getMessage());
+                }
+            }
+        });
     }
 
     private void copyLastToClipboard() {
@@ -1237,39 +1331,6 @@ public class BridgeService extends Service {
         }
     }
 
-    private void notifyImage(ImageStore.Saved s) {
-        if (nm == null) {
-            return;
-        }
-        Intent chooser = ImageStore.buildShareChooser(s.uri, s.mime);
-        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        int rc = (int) (System.currentTimeMillis() & 0x7fffffffL);
-        PendingIntent share = PendingIntent.getActivity(this, rc, chooser,
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        PendingIntent copy = PendingIntent.getService(this, 2,
-                new Intent(this, BridgeService.class).setAction(ACTION_COPY_LAST),
-                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-
-        Notification.Builder b = new Notification.Builder(this, CH_IMAGE)
-                .setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle("Screenshot dari " + (snapshot().peer.isEmpty() ? "HP 1" : snapshot().peer))
-                .setContentText("Ketuk untuk membagikan")
-                .setAutoCancel(true)
-                .setContentIntent(share)
-                .addAction(new Notification.Action.Builder(
-                        Icon.createWithResource(this, R.drawable.ic_stat), "Bagikan", share).build())
-                .addAction(new Notification.Action.Builder(
-                        Icon.createWithResource(this, R.drawable.ic_stat), "Salin", copy).build());
-        if (s.thumb != null) {
-            b.setStyle(new Notification.BigPictureStyle().bigPicture(s.thumb));
-        }
-        try {
-            nm.notify(NOTIF_IMAGE, b.build());
-        } catch (RuntimeException e) {
-            log("Notifikasi gambar gagal: " + e.getMessage());
-        }
-    }
-
     // ------------------------------------------------------------------ notifikasi layanan
 
     private void createChannels() {
@@ -1283,9 +1344,9 @@ public class BridgeService extends Service {
 
     private Notification buildStatusNotification() {
         Snapshot s = snapshot();
-        String title = s.role == Role.SECOND ? "NEXLANE: HP 2 (layar kedua)"
-                : (s.role == Role.MASTER ? "NEXLANE: HP 1 (master)" : "NEXLANE");
-        String text = s.remoteActive ? "Mengendalikan HP 2 dari HP ini" : s.status;
+        String title = s.role == Role.SECOND ? "NEXLANE: Penerima"
+                : (s.role == Role.MASTER ? "NEXLANE: Pengendali" : "NEXLANE");
+        String text = s.remoteActive ? "Mengendalikan Penerima dari HP ini" : s.status;
         Intent open = new Intent(this, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent openPi = PendingIntent.getActivity(this, 0, open,
@@ -1305,7 +1366,7 @@ public class BridgeService extends Service {
                     new Intent(this, BridgeService.class).setAction(ACTION_EXIT_REMOTE),
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             b.addAction(new Notification.Action.Builder(
-                    Icon.createWithResource(this, R.drawable.ic_stat), "Kembali ke HP 1", exitPi).build());
+                    Icon.createWithResource(this, R.drawable.ic_stat), "Kembali ke Pengendali", exitPi).build());
         }
         b.addAction(new Notification.Action.Builder(
                 Icon.createWithResource(this, R.drawable.ic_stat), "Putuskan", stopPi).build());

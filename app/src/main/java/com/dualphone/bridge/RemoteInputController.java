@@ -69,11 +69,11 @@ final class RemoteInputController {
     private boolean allowed(boolean needAccessibility, boolean needKeyboard) {
         String why = null;
         if (!Prefs.remoteInputEnabled(ctx)) {
-            why = "sakelar \"Izinkan kendali\" di HP 2 masih mati";
+            why = "sakelar \"Izinkan kendali\" di Penerima masih mati";
         } else if (needAccessibility && !DeviceAccessibilityService.isConnected()) {
-            why = "layanan Aksesibilitas belum aktif di HP 2";
+            why = "layanan Aksesibilitas belum aktif di Penerima";
         } else if (needKeyboard && !DpbKeyboardService.isActive()) {
-            why = "tidak ada kolom teks yang fokus dengan keyboard NEXLANE aktif di HP 2";
+            why = "tidak ada kolom teks yang fokus dengan keyboard NEXLANE aktif di Penerima";
         }
         if (why == null) {
             return true;
@@ -87,7 +87,7 @@ final class RemoteInputController {
             }
         }
         if (doLog) {
-            hooks.log("Input dari HP 1 ditolak: " + why);
+            hooks.log("Input dari Pengendali ditolak: " + why);
             hooks.sendState();
         }
         return false;
@@ -100,15 +100,9 @@ final class RemoteInputController {
             return;
         }
         int[] s = DeviceAccessibilityService.screenPx();
-        if (s == null) {
-            return;
-        }
-        DeviceAccessibilityService.showCursor(nx * (s[0] - 1), ny * (s[1] - 1));
-        synchronized (lock) {
-            strokeActive = true;
-            strokeStartMs = SystemClock.elapsedRealtime();
-            stroke.clear();
-            stroke.add(new float[] {nx, ny});
+        if (s != null) {
+            DeviceAccessibilityService.showCursor(nx * (s[0] - 1), ny * (s[1] - 1));
+            DeviceAccessibilityService.drag(0, nx * (s[0] - 1), ny * (s[1] - 1));
         }
     }
 
@@ -117,66 +111,31 @@ final class RemoteInputController {
             return;
         }
         int[] s = DeviceAccessibilityService.screenPx();
-        if (s == null) {
-            return;
-        }
-        DeviceAccessibilityService.showCursor(nx * (s[0] - 1), ny * (s[1] - 1));
-        synchronized (lock) {
-            if (strokeActive && stroke.size() < MAX_POINTS) {
-                float[] last = stroke.get(stroke.size() - 1);
-                float dx = (nx - last[0]) * s[0];
-                float dy = (ny - last[1]) * s[1];
-                if (dx * dx + dy * dy >= 9f) {
-                    stroke.add(new float[] {nx, ny});
-                }
-            }
+        if (s != null) {
+            DeviceAccessibilityService.showCursor(nx * (s[0] - 1), ny * (s[1] - 1));
+            DeviceAccessibilityService.drag(1, nx * (s[0] - 1), ny * (s[1] - 1));
         }
     }
 
     void onPointerUp(float nx, float ny) {
-        final List<float[]> pts;
-        final long durMs;
-        synchronized (lock) {
-            if (!strokeActive) {
-                return;
-            }
-            stroke.add(new float[] {nx, ny});
-            pts = new ArrayList<>(stroke);
-            durMs = Math.max(1L, SystemClock.elapsedRealtime() - strokeStartMs);
-            strokeActive = false;
-            stroke.clear();
-        }
-        if (!allowed(true, false)) {
-            return;
-        }
         int[] s = DeviceAccessibilityService.screenPx();
-        if (s == null) {
+        if (s != null) {   // pelepasan selalu diproses agar tidak ada sentuhan menggantung
+            DeviceAccessibilityService.drag(2, nx * (s[0] - 1), ny * (s[1] - 1));
+        }
+    }
+
+    void onKeyEvent(final int keyCode, final int metaState) {
+        if (!allowed(false, true)) {
             return;
         }
-        DeviceAccessibilityService.showCursor(nx * (s[0] - 1), ny * (s[1] - 1));
-
-        ArrayList<float[]> px = new ArrayList<>();
-        for (float[] p : pts) {
-            px.add(new float[] {p[0] * (s[0] - 1), p[1] * (s[1] - 1)});
-        }
-        float[] first = px.get(0);
-        float maxMove = 0f;
-        for (float[] p : px) {
-            maxMove = Math.max(maxMove, (float) Math.hypot(p[0] - first[0], p[1] - first[1]));
-        }
-        float slop = 10f * ctx.getResources().getDisplayMetrics().density;
-        boolean ok;
-        if (maxMove <= slop) {
-            ArrayList<float[]> one = new ArrayList<>();
-            one.add(first);
-            long hold = durMs >= LONG_PRESS_MS ? Math.min(durMs, 1500L) : TAP_MS;
-            ok = DeviceAccessibilityService.dispatchStroke(one, hold);
-        } else {
-            ok = DeviceAccessibilityService.dispatchStroke(px, Math.max(60L, Math.min(durMs, 4000L)));
-        }
-        if (!ok) {
-            hooks.log("Gagal menjalankan sentuhan di HP 2");
-        }
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!DpbKeyboardService.key(keyCode, metaState)) {
+                    hooks.log("Tombol tidak masuk: tidak ada kolom teks yang fokus");
+                }
+            }
+        });
     }
 
     void onScroll(float nx, float ny, float delta) {
@@ -234,7 +193,7 @@ final class RemoteInputController {
             @Override
             public void run() {
                 if (!DpbKeyboardService.commitText(text)) {
-                    hooks.log("Ketikan tidak masuk: tidak ada kolom teks yang fokus di HP 2");
+                    hooks.log("Ketikan tidak masuk: tidak ada kolom teks yang fokus di Penerima");
                 }
             }
         });
@@ -305,11 +264,11 @@ final class RemoteInputController {
                 ok = DpbKeyboardService.contextAction(android.R.id.selectAll);
                 break;
             default:
-                hooks.log("Kode tombol tidak dikenal dari HP 1: " + code);
+                hooks.log("Kode tombol tidak dikenal dari Pengendali: " + code);
                 return;
         }
         if (!ok) {
-            hooks.log("Tombol tidak dijalankan di HP 2 (kode " + code + ")");
+            hooks.log("Tombol tidak dijalankan di Penerima (kode " + code + ")");
         }
     }
 
@@ -324,6 +283,7 @@ final class RemoteInputController {
             scrollScheduled = false;
         }
         main.removeCallbacks(flushScroll);
+        DeviceAccessibilityService.drag(3, 0f, 0f);
         DeviceAccessibilityService.hideCursor();
     }
 
@@ -340,7 +300,7 @@ final class RemoteInputController {
         ArrayList<float[]> one = new ArrayList<>();
         one.add(new float[] {cx, cy});
         boolean ok = DeviceAccessibilityService.dispatchStroke(one, TAP_MS);
-        hooks.log(ok ? "Uji klik dikirim ke tengah layar HP 2" : "Uji klik gagal");
+        hooks.log(ok ? "Uji klik dikirim ke tengah layar Penerima" : "Uji klik gagal");
     }
 
     /** Uji mandiri: 5 detik kemudian menyisipkan teks ke kolom yang fokus (butuh keyboard DualPhone dipilih). */

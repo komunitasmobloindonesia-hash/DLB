@@ -1,5 +1,6 @@
 package com.dualphone.bridge;
 
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.graphics.Color;
@@ -46,45 +47,52 @@ public class DpbKeyboardService extends InputMethodService {
         return def.equals(mine.flattenToShortString());
     }
 
+    private ClipboardManager.OnPrimaryClipChangedListener clipListener;
+
     @Override
     public void onCreate() {
         super.onCreate();
         sInstance = this;
+        // Keyboard aktif boleh membaca clipboard di latar belakang (Android 10+): sinkron HP ini -> lawan.
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            clipListener = new ClipboardManager.OnPrimaryClipChangedListener() {
+                @Override
+                public void onPrimaryClipChanged() {
+                    BridgeService.syncClipboardToPeer(DpbKeyboardService.this);
+                }
+            };
+            cm.addPrimaryClipChangedListener(clipListener);
+        }
     }
 
     @Override
     public void onDestroy() {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null && clipListener != null) {
+            cm.removePrimaryClipChangedListener(clipListener);
+        }
         sInstance = null;
         hasActiveInput = false;
         super.onDestroy();
     }
 
+    /** Layar bersih: keyboard ini tidak menampilkan bar apa pun. */
     @Override
-    public View onCreateInputView() {
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(Color.parseColor("#1565C0"));
-        int pad = dp(12);
-        bar.setPadding(pad, pad, pad, pad);
-        TextView t = new TextView(this);
-        t.setText("NEXLANE aktif: mengetik dikendalikan dari HP 1");
-        t.setTextColor(Color.WHITE);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        bar.addView(t);
-        return bar;
+    public boolean onEvaluateInputViewShown() {
+        super.onEvaluateInputViewShown();
+        return false;
     }
 
-    private int dp(int v) {
-        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
-                getResources().getDisplayMetrics()));
+    @Override
+    public boolean onEvaluateFullscreenMode() {
+        return false;
     }
 
     @Override
     public void onStartInput(EditorInfo attribute, boolean restarting) {
         super.onStartInput(attribute, restarting);
-        hasActiveInput = attribute != null && attribute.inputType != InputType.TYPE_NULL;
+        hasActiveInput = attribute != null;   // TYPE_NULL (editor web/terminal) tetap diterima
     }
 
     @Override
@@ -95,28 +103,54 @@ public class DpbKeyboardService extends InputMethodService {
 
     private static InputConnection activeConnection() {
         DpbKeyboardService s = sInstance;
-        if (s == null || !s.hasActiveInput) {
-            return null;
-        }
-        return s.getCurrentInputConnection();
+        return s == null ? null : s.getCurrentInputConnection();
     }
 
     /** true bila teks disisipkan ke kolom yang sedang fokus. */
     static boolean commitText(String text) {
+        DpbKeyboardService s = sInstance;
         InputConnection ic = activeConnection();
-        return ic != null && ic.commitText(text, 1);
+        if (s == null || ic == null) {
+            return false;
+        }
+        EditorInfo info = s.getCurrentInputEditorInfo();
+        if (info != null && info.inputType == InputType.TYPE_NULL) {
+            for (int i = 0; i < text.length(); i++) {
+                s.sendKeyChar(text.charAt(i));
+            }
+            return true;
+        }
+        return ic.commitText(text, 1);
+    }
+
+    /**
+     * Tombol fisik dari HP lawan. Enter = aksi kolom (Cari/Kirim/Selesai) bila ada; Shift+Enter = baris baru;
+     * Ctrl+A/C/X/V/Z/Y dan kombinasi lain dikirim sebagai tombol asli sehingga aplikasi menanganinya sendiri.
+     */
+    static boolean key(int keyCode, int metaState) {
+        DpbKeyboardService s = sInstance;
+        InputConnection ic = activeConnection();
+        if (s == null || ic == null) {
+            return false;
+        }
+        boolean enter = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER;
+        if (enter && (metaState & KeyEvent.META_CTRL_ON) == 0) {
+            if ((metaState & KeyEvent.META_SHIFT_ON) != 0) {
+                return ic.commitText("\n", 1);
+            }
+            if (s.sendDefaultEditorAction(true)) {
+                return true;
+            }
+        }
+        long now = SystemClock.uptimeMillis();
+        boolean down = ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, metaState));
+        boolean up = ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, metaState));
+        return down && up;
     }
 
     /** Menekan lalu melepas satu tombol pada kolom yang sedang fokus. */
     static boolean sendKeyEvent(int keyCode) {
-        InputConnection ic = activeConnection();
-        if (ic == null) {
-            return false;
-        }
-        long now = SystemClock.uptimeMillis();
-        boolean down = ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
-        boolean up = ic.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
-        return down && up;
+        return key(keyCode, 0);
     }
 
     /** Menjalankan aksi menu konteks: android.R.id.copy / paste / cut / selectAll. */

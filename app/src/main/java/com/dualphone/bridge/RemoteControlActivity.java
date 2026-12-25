@@ -20,12 +20,12 @@ public class RemoteControlActivity extends Activity implements BridgeService.UiL
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (!BridgeService.isMasterConnected()) {
-            Toast.makeText(this, "Belum terhubung ke HP 2", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Belum terhubung ke Penerima", Toast.LENGTH_SHORT).show();
             finish();
             return;
         }
         if (!BridgeService.peerAllowsRemote()) {
-            Toast.makeText(this, "HP 2 belum mengizinkan kendali: nyalakan sakelar dan Aksesibilitas di HP 2",
+            Toast.makeText(this, "Penerima belum mengizinkan kendali: nyalakan sakelar dan Aksesibilitas di Penerima",
                     Toast.LENGTH_LONG).show();
             finish();
             return;
@@ -34,10 +34,10 @@ public class RemoteControlActivity extends Activity implements BridgeService.UiL
         RemoteSurface surface = new RemoteSurface(this, BridgeService.sender(), new RemoteSurface.Host() {
             @Override
             public void onExitRequested(String why) {
-                BridgeService.logLine("Kendali kembali ke HP 1: " + why);
+                BridgeService.logLine("Kendali kembali ke Pengendali: " + why);
                 finish();
             }
-        }, "left", 0.5f, 0.5f);
+        }, "left", 0.5f, 0.5f, false);
         setContentView(surface);
         surface.requestFocus();
     }
@@ -78,12 +78,12 @@ public class RemoteControlActivity extends Activity implements BridgeService.UiL
         }
         if (!BridgeService.isMasterConnected()) {
             finishing = true;
-            BridgeService.logLine("Kendali kembali ke HP 1: koneksi terputus");
+            BridgeService.logLine("Kendali kembali ke Pengendali: koneksi terputus");
             finish();
         } else if (!BridgeService.isRemoteActive()) {
-            // Diminta berhenti dari notifikasi "Kembali ke HP 1".
+            // Diminta berhenti dari notifikasi "Kembali ke Pengendali".
             finishing = true;
-            BridgeService.logLine("Kendali kembali ke HP 1: dari notifikasi");
+            BridgeService.logLine("Kendali kembali ke Pengendali: dari notifikasi");
             finish();
         }
     }

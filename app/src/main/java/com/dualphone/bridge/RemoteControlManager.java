@@ -27,7 +27,7 @@ final class RemoteControlManager {
     private final Context ctx;
     private final Handler main = new Handler(Looper.getMainLooper());
     private WindowManager wm;
-    private View strip;
+    private final java.util.ArrayList<View> strips = new java.util.ArrayList<>();
     private RemoteSurface surface;
     private long cooldownUntil;
 
@@ -93,75 +93,98 @@ final class RemoteControlManager {
             BridgeService.logLine("Pemicu tepi layar nonaktif: izin \"Tampil di atas aplikasi lain\" belum diberikan");
             return;
         }
-        addStrip();
+        String side = Prefs.edgeSide(ctx);
+        if (!"left".equals(side)) {
+            strips.add(addStrip(true));
+        }
+        if (!"right".equals(side)) {
+            strips.add(addStrip(false));
+        }
     }
 
-    private void addStrip() {
+    private View addStrip(final boolean right) {
         try {
-            final boolean right = "right".equals(Prefs.edgeSide(ctx));
-            View v = new View(ctx);
-            v.setBackgroundColor(0x661565C0);
+            View v = new View(ctx);   // transparan: tidak ada garis yang terlihat
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    dp(5), WindowManager.LayoutParams.MATCH_PARENT,
+                    dp(2), WindowManager.LayoutParams.MATCH_PARENT,
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                             | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT);
             lp.gravity = (right ? Gravity.END : Gravity.START) | Gravity.TOP;
+            final long added = SystemClock.uptimeMillis();
             v.setOnHoverListener(new View.OnHoverListener() {
+                private boolean blocked;   // kursor sudah di tepi saat strip dipasang: tunggu menjauh dulu
+
                 @Override
                 public boolean onHover(View view, MotionEvent e) {
                     if (e.getToolType(0) != MotionEvent.TOOL_TYPE_MOUSE) {
                         return false;
                     }
                     int a = e.getActionMasked();
-                    if (a == MotionEvent.ACTION_HOVER_ENTER || a == MotionEvent.ACTION_HOVER_MOVE) {
-                        if (SystemClock.uptimeMillis() >= cooldownUntil) {
-                            float h = Math.max(1f, view.getHeight());
-                            float ny = Math.max(0f, Math.min(1f, e.getY() / h));
-                            enterOverlay(right ? 0f : 1f, ny, right);
-                        }
-                        return true;
+                    if (a == MotionEvent.ACTION_HOVER_EXIT) {
+                        blocked = false;
+                    } else if (a == MotionEvent.ACTION_HOVER_ENTER && SystemClock.uptimeMillis() - added < 400L) {
+                        blocked = true;
+                    } else if (!blocked && SystemClock.uptimeMillis() >= cooldownUntil) {
+                        float ny = Math.max(0f, Math.min(1f, e.getY() / Math.max(1f, view.getHeight())));
+                        // Keluar lewat kanan HP 1 = masuk dari kiri HP lawan, dan sebaliknya.
+                        enterOverlay(right ? 0f : 1f, ny);
                     }
-                    return false;
+                    return true;
                 }
             });
             windowManager().addView(v, lp);
-            strip = v;
+            return v;
         } catch (RuntimeException e) {
-            strip = null;
-            BridgeService.logLine("Gagal memasang strip tepi layar: " + e.getMessage());
+            BridgeService.logLine("Gagal memasang pemicu tepi layar: " + e.getMessage());
+            return null;
         }
     }
 
     private void removeStrip() {
-        View v = strip;
-        strip = null;
-        if (v != null) {
-            try {
-                windowManager().removeView(v);
-            } catch (RuntimeException ignored) {
-                // Sudah dilepas sistem.
+        for (View v : strips) {
+            if (v != null) {
+                try {
+                    windowManager().removeView(v);
+                } catch (RuntimeException ignored) {
+                    // Sudah dilepas sistem.
+                }
             }
         }
+        strips.clear();
     }
 
-    // ------------------------------------------------------------------ permukaan kendali
+    // ------------------------------------------------------------------ penangkap mouse/keyboard
 
-    private void enterOverlay(float startNx, float startNy, boolean stripOnRight) {
+    /** Dipanggil thread mana pun: mulai kendali dari tombol di aplikasi. */
+    void enterManual() {
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                enterOverlay(0.5f, 0.5f);
+            }
+        });
+    }
+
+    /**
+     * Jendela 1 px yang fokus + pointer capture: mouse dan keyboard mengalir ke HP lawan, sedangkan layar
+     * HP 1 tetap tampil normal dan masih bisa disentuh. Bila sistem menolak capture, jendela diperbesar
+     * (transparan) sebagai cadangan; dalam mode cadangan layar HP 1 tidak bisa disentuh.
+     */
+    private void enterOverlay(float startNx, float startNy) {
         if (surface != null || !BridgeService.isMasterConnected()) {
             return;
         }
         if (!BridgeService.peerAllowsRemote()) {
             cooldownUntil = SystemClock.uptimeMillis() + 3000L;
-            BridgeService.logLine("Pindah kendali dibatalkan: HP 2 belum mengizinkan (sakelar/Aksesibilitas)");
+            BridgeService.logLine("Pindah kendali dibatalkan: HP lawan belum mengizinkan (sakelar/Aksesibilitas)");
             return;
         }
         removeStrip();
         try {
-            RemoteSurface s = new RemoteSurface(ctx, BridgeService.sender(), new RemoteSurface.Host() {
+            final RemoteSurface s = new RemoteSurface(ctx, BridgeService.sender(), new RemoteSurface.Host() {
                 @Override
                 public void onExitRequested(final String why) {
                     main.post(new Runnable() {
@@ -171,21 +194,35 @@ final class RemoteControlManager {
                         }
                     });
                 }
-            }, stripOnRight ? "left" : "right", startNx, startNy);
-            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            }, "left", startNx, startNy, true);
+            final WindowManager.LayoutParams lp = new WindowManager.LayoutParams(1, 1,
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT);
-            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            lp.gravity = Gravity.TOP | Gravity.START;
             windowManager().addView(s, lp);
             surface = s;
             BridgeService.setRemoteActive(true);
-            BridgeService.logLine("Kendali HP 2 aktif (pemicu tepi layar)");
+            BridgeService.logLine("Kendali HP lawan aktif");
+            main.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (surface == s && !s.hasPointerCapture()) {
+                        lp.width = WindowManager.LayoutParams.MATCH_PARENT;
+                        lp.height = WindowManager.LayoutParams.MATCH_PARENT;
+                        try {
+                            windowManager().updateViewLayout(s, lp);
+                            BridgeService.logLine("Pointer capture ditolak sistem: memakai mode absolut");
+                        } catch (RuntimeException e) {
+                            exitOverlay("Gagal menyiapkan mode cadangan");
+                        }
+                    }
+                }
+            }, 700L);
         } catch (RuntimeException e) {
             surface = null;
-            BridgeService.logLine("Gagal membuka permukaan kendali: " + e.getMessage());
+            BridgeService.logLine("Gagal mulai kendali: " + e.getMessage());
             refreshEdgeTrigger();
         }
     }
@@ -204,11 +241,11 @@ final class RemoteControlManager {
         }
         cooldownUntil = SystemClock.uptimeMillis() + COOLDOWN_MS;
         BridgeService.setRemoteActive(false);
-        BridgeService.logLine("Kendali kembali ke HP 1: " + why);
+        BridgeService.logLine("Kendali kembali ke HP ini: " + why);
         refreshEdgeTrigger();
     }
 
-    /** Dipanggil dari notifikasi (tombol "Kembali ke HP 1"). */
+    /** Dipanggil dari notifikasi (tombol "Kembali ke Pengendali"). */
     void requestExit(final String why) {
         main.post(new Runnable() {
             @Override

@@ -4,9 +4,10 @@ import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
-import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.Looper;
@@ -40,7 +41,6 @@ public class DeviceAccessibilityService extends AccessibilityService {
     private WindowManager wm;
     private View cursorView;
     private WindowManager.LayoutParams cursorLp;
-    private int cursorSize;
 
     private final Runnable hideCursorTask = new Runnable() {
         @Override
@@ -109,17 +109,26 @@ public class DeviceAccessibilityService extends AccessibilityService {
 
     // ------------------------------------------------------------------ kursor
 
-    static void showCursor(final float x, final float y) {
+    private volatile float cursorX;
+    private volatile float cursorY;
+    private final java.util.concurrent.atomic.AtomicBoolean cursorPosted = new java.util.concurrent.atomic.AtomicBoolean();
+
+    static void showCursor(float x, float y) {
         final DeviceAccessibilityService s = sInstance;
         if (s == null) {
             return;
         }
-        s.main.post(new Runnable() {
-            @Override
-            public void run() {
-                s.showCursorNow(x, y);
-            }
-        });
+        s.cursorX = x;
+        s.cursorY = y;
+        if (s.cursorPosted.compareAndSet(false, true)) {
+            s.main.post(new Runnable() {
+                @Override
+                public void run() {
+                    s.cursorPosted.set(false);
+                    s.showCursorNow(s.cursorX, s.cursorY);
+                }
+            });
+        }
     }
 
     static void hideCursor() {
@@ -138,16 +147,12 @@ public class DeviceAccessibilityService extends AccessibilityService {
             if (wm == null) {
                 return;
             }
+            float d = getResources().getDisplayMetrics().density;
+            int hot = Math.round(2f * d);
             if (cursorView == null) {
-                cursorSize = Math.round(22f * getResources().getDisplayMetrics().density);
-                View v = new View(this);
-                GradientDrawable g = new GradientDrawable();
-                g.setShape(GradientDrawable.OVAL);
-                g.setColor(0xCCFFFFFF);
-                g.setStroke(Math.max(2, cursorSize / 8), 0xFF1565C0);
-                v.setBackground(g);
+                View v = new ArrowView(this, d);
                 WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                        cursorSize, cursorSize,
+                        Math.round(18f * d), Math.round(24f * d),
                         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                                 | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -155,21 +160,149 @@ public class DeviceAccessibilityService extends AccessibilityService {
                                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                         PixelFormat.TRANSLUCENT);
                 lp.gravity = Gravity.TOP | Gravity.START;
-                lp.x = Math.round(x) - cursorSize / 2;
-                lp.y = Math.round(y) - cursorSize / 2;
+                lp.windowAnimations = 0;
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                lp.x = Math.round(x) - hot;
+                lp.y = Math.round(y) - hot;
                 wm.addView(v, lp);
                 cursorView = v;
                 cursorLp = lp;
             } else {
-                cursorLp.x = Math.round(x) - cursorSize / 2;
-                cursorLp.y = Math.round(y) - cursorSize / 2;
+                cursorLp.x = Math.round(x) - hot;
+                cursorLp.y = Math.round(y) - hot;
                 wm.updateViewLayout(cursorView, cursorLp);
             }
             main.removeCallbacks(hideCursorTask);
             main.postDelayed(hideCursorTask, CURSOR_HIDE_MS);
         } catch (RuntimeException e) {
-            // Gagal menggambar kursor tidak boleh menghentikan kendali.
             cursorView = null;
+        }
+    }
+
+    /** Pointer mouse standar: hitam bergaris tepi putih; titik klik di ujung panah. */
+    private static final class ArrowView extends View {
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path shape = new Path();
+
+        ArrowView(Context c, float d) {
+            super(c);
+            fill.setColor(0xFF000000);
+            line.setColor(0xFFFFFFFF);
+            line.setStyle(Paint.Style.STROKE);
+            line.setStrokeWidth(1.6f * d);
+            float[] pts = {2f, 2f, 2f, 19f, 6.2f, 15.2f, 9f, 21.6f, 12.2f, 20.2f, 9.4f, 14f, 15f, 14f};
+            shape.moveTo(pts[0] * d, pts[1] * d);
+            for (int i = 2; i < pts.length; i += 2) {
+                shape.lineTo(pts[i] * d, pts[i + 1] * d);
+            }
+            shape.close();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            canvas.drawPath(shape, fill);
+            canvas.drawPath(shape, line);
+        }
+    }
+
+    // ------------------------------------------------------------------ seret berkelanjutan
+
+    private GestureDescription.StrokeDescription stroke;
+    private float lastX;
+    private float lastY;
+    private float toX;
+    private float toY;
+    private boolean dragActive;
+    private boolean inFlight;
+    private boolean ending;
+
+    /** phase: 0 tekan, 1 gerak, 2 lepas, 3 batalkan. Aman dipanggil dari thread mana pun. */
+    static void drag(final int phase, final float x, final float y) {
+        final DeviceAccessibilityService s = sInstance;
+        if (s == null) {
+            return;
+        }
+        final int[] size = screenPx();
+        s.main.post(new Runnable() {
+            @Override
+            public void run() {
+                if (size != null) {
+                    s.onDrag(phase, clamp(x, 0f, size[0] - 1f), clamp(y, 0f, size[1] - 1f));
+                }
+            }
+        });
+    }
+
+    private void onDrag(int phase, float x, float y) {
+        if (phase == 0) {
+            Path p = new Path();
+            p.moveTo(x, y);
+            stroke = new GestureDescription.StrokeDescription(p, 0, 1, true);
+            lastX = x;
+            lastY = y;
+            toX = x;
+            toY = y;
+            dragActive = true;
+            ending = false;
+            inFlight = false;
+            sendStroke();
+            return;
+        }
+        if (!dragActive) {
+            return;
+        }
+        if (phase == 3) {
+            x = lastX;
+            y = lastY;
+        }
+        toX = x;
+        toY = y;
+        ending = ending || phase >= 2;
+        pump();
+    }
+
+    private void pump() {
+        if (!dragActive || inFlight || (!ending && toX == lastX && toY == lastY)) {
+            return;
+        }
+        Path p = new Path();
+        p.moveTo(lastX, lastY);
+        p.lineTo(toX, toY);
+        stroke = stroke.continueStroke(p, 0, ending ? 1 : 16, !ending);
+        lastX = toX;
+        lastY = toY;
+        if (ending) {
+            dragActive = false;
+        }
+        sendStroke();
+    }
+
+    private void sendStroke() {
+        try {
+            inFlight = true;
+            boolean ok = dispatchGesture(new GestureDescription.Builder().addStroke(stroke).build(),
+                    new GestureResultCallback() {
+                        @Override
+                        public void onCompleted(GestureDescription g) {
+                            inFlight = false;
+                            pump();
+                        }
+
+                        @Override
+                        public void onCancelled(GestureDescription g) {
+                            inFlight = false;
+                            dragActive = false;
+                        }
+                    }, main);
+            if (!ok) {
+                inFlight = false;
+                dragActive = false;
+            }
+        } catch (RuntimeException e) {
+            inFlight = false;
+            dragActive = false;
+            BridgeService.logLine("Sentuhan gagal: " + e.getMessage());
         }
     }
 

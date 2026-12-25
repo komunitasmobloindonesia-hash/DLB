@@ -52,6 +52,10 @@ final class DeviceConnection {
         /** state adalah bitmask Protocol.RS_* dari HP 2. */
         default void onRemoteState(DeviceConnection c, byte state) { }
 
+        default void onKeyEvent(DeviceConnection c, int keyCode, int metaState) { }
+
+        default void onClipboard(DeviceConnection c, String text) { }
+
         /** Dipanggil tepat satu kali. byPeer = true bila lawan sengaja memutus (BYE_USER). */
         void onClosed(DeviceConnection c, String reason, boolean byPeer);
     }
@@ -176,6 +180,18 @@ final class DeviceConnection {
         return enqueue(Protocol.T_KEY_SPECIAL, new byte[] {code});
     }
 
+    boolean sendKeyEvent(int keyCode, int metaState) {
+        return enqueue(Protocol.T_KEY_EVENT, java.nio.ByteBuffer.allocate(8).putInt(keyCode).putInt(metaState).array());
+    }
+
+    boolean sendClipboard(String text) {
+        if (text == null) {
+            return false;
+        }
+        byte[] b = text.getBytes(StandardCharsets.UTF_8);
+        return b.length > 0 && b.length <= Protocol.MAX_CLIP_BYTES && enqueue(Protocol.T_CLIPBOARD, b);
+    }
+
     boolean sendRemoteState(byte state) {
         return enqueue(Protocol.T_REMOTE_STATE, new byte[] {state});
     }
@@ -284,6 +300,20 @@ final class DeviceConnection {
                             throw new Protocol.ProtoException("Body T_KEY_SPECIAL harus 1 byte");
                         }
                         listener.onKeySpecial(this, f.body[0]);
+                        break;
+                    case Protocol.T_KEY_EVENT: {
+                        if (f.body.length != 8) {
+                            throw new Protocol.ProtoException("Body T_KEY_EVENT harus 8 byte");
+                        }
+                        java.nio.ByteBuffer k = java.nio.ByteBuffer.wrap(f.body);
+                        listener.onKeyEvent(this, k.getInt(), k.getInt());
+                        break;
+                    }
+                    case Protocol.T_CLIPBOARD:
+                        if (f.body.length == 0 || f.body.length > Protocol.MAX_CLIP_BYTES) {
+                            throw new Protocol.ProtoException("Ukuran clipboard tidak valid");
+                        }
+                        listener.onClipboard(this, new String(f.body, StandardCharsets.UTF_8));
                         break;
                     case Protocol.T_REMOTE_STATE:
                         if (f.body.length != 1) {

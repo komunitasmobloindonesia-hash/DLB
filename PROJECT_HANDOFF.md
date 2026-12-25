@@ -1,3 +1,31 @@
+# NEXLANE — PROJECT_HANDOFF
+
+## STATUS 3.0.0 (25 Des 2026) — bagian ini menggantikan isi di bawah bila bertentangan
+Basis: `main` e61aa95 (ubahan manual pengguna: strings NEXLANE, nexlane.png). Keduanya tidak diubah.
+
+Selesai di kode (diverifikasi javac + aapt2 compile/link + 58 uji JVM; BELUM diuji di HP):
+- Ikon adaptif dari nexlane.png (aset turunan di drawable-nodpi), header berlogo, nama NEXLANE, versionName 3.0.0.
+- Halaman utama satu layar (sakelar pairing, peran, izin inti, berbagi), halaman Pengaturan, tema sistem/terang/gelap.
+- Daftar perangkat tersimpan (maks 8), pilih, lupakan, auto-reconnect; periksa update (buka halaman rilis, tidak memasang).
+- Kursor panah, seret berkelanjutan (continueStroke), jendela 1 px + pointer capture, keluar dari sisi mana pun,
+  pemicu tepi transparan kiri/kanan.
+- Keyboard: Enter = Cari/Kirim, Shift+Enter baris baru, Ctrl+A/C/X/V/Z/Y sebagai tombol asli, bar IME disembunyikan.
+- Clipboard teks dua arah (HP Pengendali: dikirim saat aplikasi/kendali fokus; HP Penerima: lewat IME), screenshot dua arah
+  senyap ke clipboard, IP hanya jaringan lokal.
+
+BELUM dikerjakan (jangan dianggap ada):
+- Ikon kursor dinamis (I-beam/tangan): butuh canRetrieveWindowContent, bertentangan dengan a11y_description; perlu izin pemilik.
+- Koneksi lewat internet dan enkripsi end-to-end (perlu server relay dan PAKE/TLS).
+- Pemicu dari tepi atas/bawah: jendela overlay tidak bisa menutupi status bar/navigasi.
+- Kendali hanya satu arah per sesi (Pengendali -> Penerima); peran ditukar lewat halaman utama.
+- Liquid glass tanpa blur nyata (kartu semi-transparan saja).
+
+Belum terbukti di perangkat: pointer capture pada jendela 1 px di XOS, continueStroke, aksi Enter di tiap aplikasi,
+listener clipboard IME, pemicu tepi. Protokol kini versi 2: KEDUA HP harus memakai APK 3.0.0.
+Rilis: push hanya menghasilkan artifact. Release terbit hanya lewat Run workflow manual bila 4 Secrets ada.
+
+---
+
 # DualPhone Bridge — PROJECT_HANDOFF (sumber kebenaran lintas sesi)
 
 Terakhir diperbarui: 23 Des 2026. Cabang kerja: `dev/part2` (basis: `dd06b29` = main di GitHub).

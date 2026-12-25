@@ -33,6 +33,12 @@ final class Handshake {
 
         /** Rahasia untuk mode tertentu, atau null bila tidak tersedia/kedaluwarsa. */
         byte[] secretFor(byte mode);
+
+        /** Semua kandidat rahasia (Penerima bisa menyimpan beberapa Pengendali). */
+        default java.util.List<byte[]> candidates(byte mode) {
+            byte[] s = secretFor(mode);
+            return s == null ? java.util.Collections.<byte[]>emptyList() : java.util.Collections.singletonList(s);
+        }
     }
 
     static final class Result {
@@ -107,8 +113,8 @@ final class Handshake {
             sendFail(out, Protocol.FAIL_BUSY);
             throw new AuthException(Protocol.FAIL_BUSY, mode);
         }
-        byte[] secret = src.secretFor(mode);
-        if (secret == null) {
+        java.util.List<byte[]> candidates = src.candidates(mode);
+        if (candidates.isEmpty()) {
             sendFail(out, Protocol.FAIL_NO_SECRET);
             throw new AuthException(Protocol.FAIL_NO_SECRET, mode);
         }
@@ -125,8 +131,15 @@ final class Handshake {
         if (auth.type != Protocol.T_AUTH || auth.body.length != Protocol.MAC_LEN) {
             throw new Protocol.ProtoException("Frame AUTH tidak valid");
         }
-        byte[] expected = Protocol.hmac(secret, new byte[] {'C'}, serverNonce, clientNonce, new byte[] {mode});
-        if (!MessageDigest.isEqual(expected, auth.body)) {
+        byte[] secret = null;
+        for (byte[] cand : candidates) {
+            byte[] expected = Protocol.hmac(cand, new byte[] {'C'}, serverNonce, clientNonce, new byte[] {mode});
+            if (MessageDigest.isEqual(expected, auth.body)) {
+                secret = cand;
+                break;
+            }
+        }
+        if (secret == null) {
             sendFail(out, Protocol.FAIL_BAD_CODE);
             throw new AuthException(Protocol.FAIL_BAD_CODE, mode);
         }

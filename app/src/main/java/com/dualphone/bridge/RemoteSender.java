@@ -19,4 +19,7 @@ interface RemoteSender {
     boolean keyText(String text);
 
     boolean keySpecial(byte code);
+
+    /** Tombol fisik beserta meta (Ctrl/Shift/Alt) untuk shortcut dan tombol non-huruf. */
+    boolean keyEvent(int keyCode, int metaState);
 }

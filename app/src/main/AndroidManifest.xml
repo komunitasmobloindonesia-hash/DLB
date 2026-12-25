@@ -45,6 +45,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- HP 1: layar kendali penuh (mouse dan keyboard fisik diteruskan ke HP 2) -->
         <activity
             android:name=".RemoteControlActivity"

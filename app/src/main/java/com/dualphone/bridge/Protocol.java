@@ -25,7 +25,7 @@ final class Protocol {
     private Protocol() { }
 
     static final int PORT = 45821;
-    static final int VERSION = 1;
+    static final int VERSION = 2;
 
     // Tipe frame
     static final byte T_HELLO = 1;
@@ -50,6 +50,10 @@ final class Protocol {
 
     // HP 2 -> HP 1: kesiapan kendali (bitmask RS_*), agar HP 1 tahu mengapa input tidak diterima.
     static final byte T_REMOTE_STATE = 96;
+
+    static final byte T_KEY_EVENT = 36;   // int keyCode, int metaState
+    static final byte T_CLIPBOARD = 37;   // teks UTF-8
+    static final int MAX_CLIP_BYTES = 64 * 1024;
 
     static final byte T_BYE = 127;
 
@@ -264,18 +268,35 @@ final class Protocol {
         return v >= 0f && v <= 1f && !Float.isNaN(v);
     }
 
+    /** Hanya alamat IPv4 jaringan lokal yang boleh dituju (mencegah salah ketik mengarah ke internet). */
+    static boolean isLanIpv4(String s) {
+        if (s == null || !s.matches("\\d{1,3}(\\.\\d{1,3}){3}")) {
+            return false;
+        }
+        String[] p = s.split("\\.");
+        int[] o = new int[4];
+        for (int i = 0; i < 4; i++) {
+            o[i] = Integer.parseInt(p[i]);
+            if (o[i] > 255) {
+                return false;
+            }
+        }
+        return o[0] == 10 || (o[0] == 172 && o[1] >= 16 && o[1] <= 31) || (o[0] == 192 && o[1] == 168)
+                || (o[0] == 169 && o[1] == 254) || (o[0] == 100 && o[1] >= 64 && o[1] <= 127);
+    }
+
     static String failText(int reason) {
         switch (reason) {
             case FAIL_BAD_CODE:
                 return "Kode salah";
             case FAIL_NO_SECRET:
-                return "Kode kedaluwarsa, atau HP 2 tidak punya data pairing tersimpan";
+                return "Kode kedaluwarsa, atau Penerima tidak punya data pairing tersimpan";
             case FAIL_VERSION:
                 return "Versi aplikasi di kedua HP tidak cocok";
             case FAIL_BUSY:
-                return "HP 2 sedang terhubung ke perangkat lain";
+                return "Penerima sedang terhubung ke perangkat lain";
             case FAIL_SERVER_PROOF:
-                return "HP 2 gagal membuktikan identitasnya";
+                return "Penerima gagal membuktikan identitasnya";
             default:
                 return "Ditolak (kode " + reason + ")";
         }

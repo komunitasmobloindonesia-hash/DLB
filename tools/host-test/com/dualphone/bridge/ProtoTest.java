@@ -380,6 +380,49 @@ public class ProtoTest {
             A.close("selesai", false); p.close();
         }
 
+        // 18. Beberapa perangkat tersimpan, IP lokal, frame tombol dan clipboard
+        {
+            byte[] k1 = Protocol.randomBytes(32), k2 = Protocol.randomBytes(32);
+            for (int round = 0; round < 2; round++) {
+                final boolean has = round == 0;
+                Pair p = new Pair();
+                Future<Handshake.Result> sf = ex.submit(() -> Handshake.server(p.sv, "Penerima", new Handshake.SecretSource() {
+                    public boolean isBusy() { return false; }
+                    public byte[] secretFor(byte mode) { return k1; }
+                    public java.util.List<byte[]> candidates(byte mode) {
+                        return has ? java.util.Arrays.asList(k1, k2) : java.util.Arrays.asList(k1);
+                    }
+                }));
+                Throwable ce = null;
+                try { Handshake.client(p.cs, "HP-kedua-tersimpan", Protocol.MODE_RESUME, k2); } catch (Throwable x) { ce = x; }
+                try { sf.get(5, TimeUnit.SECONDS); } catch (ExecutionException ignored) {}
+                if (has) check("18a perangkat tersimpan kedua bisa menyambung ulang", ce == null);
+                else check("18b perangkat yang sudah dilupakan ditolak", ce instanceof Handshake.AuthException);
+                p.close();
+            }
+            check("18c IP lokal diterima", Protocol.isLanIpv4("192.168.1.5") && Protocol.isLanIpv4("10.0.0.2") && Protocol.isLanIpv4("172.20.1.1"));
+            check("18d IP publik/salah ketik ditolak", !Protocol.isLanIpv4("195.168.1.2") && !Protocol.isLanIpv4("8.8.8.8")
+                    && !Protocol.isLanIpv4("192.168.1.300") && !Protocol.isLanIpv4("contoh.com") && !Protocol.isLanIpv4(null));
+
+            Object[] hs = pairHs("121212");
+            Pair p = (Pair) hs[0]; Handshake.Result c = (Handshake.Result) hs[1], sv = (Handshake.Result) hs[2];
+            BlockingQueue<String> ev = new LinkedBlockingQueue<>();
+            DeviceConnection A = new DeviceConnection(p.cs, c.in, c.out, c.peerName, noopListener());
+            DeviceConnection B = new DeviceConnection(p.sv, sv.in, sv.out, sv.peerName, new DeviceConnection.Listener() {
+                public void onText(DeviceConnection x, String t) {}
+                public void onImage(DeviceConnection x, String n, byte[] d) {}
+                public void onKeyEvent(DeviceConnection x, int k, int meta) { ev.add("K " + k + " " + meta); }
+                public void onClipboard(DeviceConnection x, String t) { ev.add("C " + t); }
+                public void onClosed(DeviceConnection x, String r, boolean byPeer) {}
+            });
+            A.start(); B.start();
+            check("18e tombol+meta (Ctrl+Z) diterima utuh", A.sendKeyEvent(54, 0x3000) && "K 54 12288".equals(ev.poll(3, TimeUnit.SECONDS)));
+            check("18f clipboard multi-baris Unicode diterima utuh", A.sendClipboard("if (a) {\n  b(); // é✓\n}")
+                    && "C if (a) {\n  b(); // é✓\n}".equals(ev.poll(3, TimeUnit.SECONDS)));
+            check("18g clipboard kosong / > 64 KB ditolak pengirim", !A.sendClipboard("") && !A.sendClipboard(new String(new char[Protocol.MAX_CLIP_BYTES + 1]).replace('\0', 'a')));
+            A.close("selesai", false); B.close("selesai", false); p.close();
+        }
+
         System.out.println("\nHASIL: " + pass + " lulus, " + fail + " gagal");
         ex.shutdownNow();
         System.exit(fail == 0 ? 0 : 1);

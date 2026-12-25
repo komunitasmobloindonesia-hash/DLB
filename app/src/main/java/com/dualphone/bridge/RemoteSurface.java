@@ -56,8 +56,12 @@ final class RemoteSurface extends FrameLayout {
      * @param startNx  posisi awal kursor HP 2 (0 = tepi kiri, 1 = kanan)
      * @param startNy  posisi awal vertikal (0..1)
      */
-    RemoteSurface(Context ctx, RemoteSender sender, Host host, String exitEdge, float startNx, float startNy) {
+    /** true = overlay transparan 1 px di HP 1 (tanpa redup, teks, atau tombol). */
+    private final boolean clean;
+
+    RemoteSurface(Context ctx, RemoteSender sender, Host host, String exitEdge, float startNx, float startNy, boolean clean) {
         super(ctx);
+        this.clean = clean;
         this.sender = sender;
         this.host = host;
         this.exitEdge = "right".equals(exitEdge) ? "right" : "left";
@@ -65,7 +69,7 @@ final class RemoteSurface extends FrameLayout {
         this.virtY = clamp01(startNy);
         this.edgePx = dp(6);
 
-        setBackgroundColor(0x88000000);
+        setBackgroundColor(clean ? 0x00000000 : 0x88000000);
         setFocusable(true);
         setFocusableInTouchMode(true);
 
@@ -99,6 +103,10 @@ final class RemoteSurface extends FrameLayout {
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         ep.bottomMargin = dp(72);
         addView(exitLabel, ep);
+        if (clean) {
+            hint.setVisibility(GONE);
+            exitLabel.setVisibility(GONE);
+        }
 
         updateHint();
     }
@@ -118,8 +126,8 @@ final class RemoteSurface extends FrameLayout {
 
     private void updateHint() {
         hint.setText(captured
-                ? "Mengendalikan HP 2\nDorong mouse melewati tepi " + edgeName() + " untuk kembali ke HP 1"
-                : "Mengendalikan HP 2 (mode absolut)\nGerakkan mouse ke tepi " + edgeName()
+                ? "Mengendalikan Penerima\nDorong mouse melewati tepi " + edgeName() + " untuk kembali ke Pengendali"
+                : "Mengendalikan Penerima (mode absolut)\nGerakkan mouse ke tepi " + edgeName()
                         + " atau ketuk Keluar dengan jari");
     }
 
@@ -136,6 +144,8 @@ final class RemoteSurface extends FrameLayout {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus && !exited) {
             requestFocus();
+            // Jendela ini sedang fokus: inilah saatnya clipboard HP 1 boleh dibaca dan dikirim.
+            BridgeService.syncClipboardToPeer(getContext());
             try {
                 requestPointerCapture();
             } catch (RuntimeException ignored) {
@@ -234,8 +244,8 @@ final class RemoteSurface extends FrameLayout {
         if (exited) {
             return true;
         }
-        float w = Math.max(1f, getWidth());
-        float h = Math.max(1f, getHeight());
+        float w = Math.max(1f, getResources().getDisplayMetrics().widthPixels);
+        float h = Math.max(1f, getResources().getDisplayMetrics().heightPixels);
         if (e.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) {
             virtX += e.getX() / w;
             virtY += e.getY() / h;
@@ -243,13 +253,13 @@ final class RemoteSurface extends FrameLayout {
             virtX = e.getX() / w;
             virtY = e.getY() / h;
         }
-        boolean beyond = "left".equals(exitEdge) ? virtX < -0.03f : virtX > 1.03f;
+        boolean beyond = virtX < -0.03f || virtX > 1.03f || virtY < -0.03f || virtY > 1.03f;
         if (beyond && !primaryDown) {
-            requestExit("Mouse melewati tepi " + edgeName());
+            requestExit("Mouse melewati tepi layar HP lawan");
             return true;
         }
         virtX = Math.max(-0.03f, Math.min(1.03f, virtX));
-        virtY = clamp01(virtY);
+        virtY = Math.max(-0.03f, Math.min(1.03f, virtY));
         process(e, clamp01(virtX), clamp01(virtY));
         return true;
     }
@@ -328,64 +338,20 @@ final class RemoteSurface extends FrameLayout {
 
     private void mapKey(KeyEvent e) {
         int code = e.getKeyCode();
-        if (e.isCtrlPressed()) {
-            switch (code) {
-                case KeyEvent.KEYCODE_C:
-                    sender.keySpecial(Protocol.KEY_COPY);
-                    break;
-                case KeyEvent.KEYCODE_V:
-                    sender.keySpecial(Protocol.KEY_PASTE);
-                    break;
-                case KeyEvent.KEYCODE_X:
-                    sender.keySpecial(Protocol.KEY_CUT);
-                    break;
-                case KeyEvent.KEYCODE_A:
-                    sender.keySpecial(Protocol.KEY_SELECT_ALL);
-                    break;
-                default:
-                    break;
-            }
+        if (KeyEvent.isModifierKey(code)) {
             return;
         }
-        switch (code) {
-            case KeyEvent.KEYCODE_ENTER:
-            case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                sender.keySpecial(Protocol.KEY_ENTER);
-                return;
-            case KeyEvent.KEYCODE_DEL:
-                sender.keySpecial(Protocol.KEY_BACKSPACE);
-                return;
-            case KeyEvent.KEYCODE_FORWARD_DEL:
-                sender.keySpecial(Protocol.KEY_DEL_FORWARD);
-                return;
-            case KeyEvent.KEYCODE_DPAD_UP:
-                sender.keySpecial(Protocol.KEY_ARROW_UP);
-                return;
-            case KeyEvent.KEYCODE_DPAD_DOWN:
-                sender.keySpecial(Protocol.KEY_ARROW_DOWN);
-                return;
-            case KeyEvent.KEYCODE_DPAD_LEFT:
-                sender.keySpecial(Protocol.KEY_ARROW_LEFT);
-                return;
-            case KeyEvent.KEYCODE_DPAD_RIGHT:
-                sender.keySpecial(Protocol.KEY_ARROW_RIGHT);
-                return;
-            case KeyEvent.KEYCODE_TAB:
-                sender.keySpecial(Protocol.KEY_TAB);
-                return;
-            case KeyEvent.KEYCODE_ESCAPE:
-                sender.keySpecial(Protocol.KEY_ESCAPE);
-                return;
-            default:
-                break;
-        }
-        if (e.isAltPressed() || e.isMetaPressed()) {
+        if (code == KeyEvent.KEYCODE_ESCAPE && e.isCtrlPressed() && e.isAltPressed()) {
+            requestExit("Ctrl+Alt+Esc");
             return;
         }
+        boolean combo = e.isCtrlPressed() || e.isAltPressed() || e.isMetaPressed();
         int uc = e.getUnicodeChar();
-        if (uc == 0 || (uc & KeyCharacterMap.COMBINING_ACCENT) != 0 || uc < 32 || uc == 127) {
+        if (!combo && uc >= 32 && uc != 127 && (uc & KeyCharacterMap.COMBINING_ACCENT) == 0) {
+            sender.keyText(new String(Character.toChars(uc)));
             return;
         }
-        sender.keyText(new String(Character.toChars(uc)));
+        // Enter, Backspace, panah, Tab, Ctrl+A/C/V/X/Z/Y, dan lainnya: kirim sebagai tombol asli.
+        sender.keyEvent(code, e.getMetaState());
     }
 }
